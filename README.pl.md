@@ -313,7 +313,7 @@ Historyczna, ręczna lista kontrolna z v0.x (wrzesień 2026): [docs/history/VALI
 
 ## Dokumentacja
 
-[`docs/API.md`](docs/API.md) · [`docs/MCP.md`](docs/MCP.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/DEPLOY.md`](docs/DEPLOY.md) · [`deploy/README.md`](deploy/README.md) · [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/DPA_v1_PL.md`](docs/DPA_v1_PL.md) · materiały pilota: [`docs/pilot/`](docs/pilot)
+[`docs/API.md`](docs/API.md) · [`docs/MCP.md`](docs/MCP.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/DEPLOY.md`](docs/DEPLOY.md) · [`deploy/README.md`](deploy/README.md) · [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/DPA_v1_PL.md`](docs/DPA_v1_PL.md) · materiały pilota: [`docs/pilot/`](docs/pilot) · przykład krok po kroku, od eksportu sprzedaży do raportu (po angielsku): [`docs/CASE_STUDY.md`](docs/CASE_STUDY.md)
 
 ---
 
