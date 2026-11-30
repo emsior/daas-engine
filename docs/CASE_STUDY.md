@@ -68,7 +68,7 @@ One of the report's own "practical takeaways" lines:
 
 It means: block discounts above 20% on this product, because such orders are sold at a loss. In this file one order shows it: order `2026/08/0009` had a 40 % discount and a profit of -50,60.
 
-Statuses are treated differently. The report counts 12 completed, 1 refunded and 1 cancelled order. The revenue of 7 255,95 equals the 15 rows minus the `Zwrot` row (349,00) and the `Anulowane` row (178,00). The rule is in [`app/transforms/ecommerce_transform.py`](../app/transforms/ecommerce_transform.py).
+Statuses are treated differently. The report counts 12 completed, 1 refunded and 1 cancelled order. The mapper reads `Wysłane` as completed, so the 12 are 11 `Zrealizowane` rows plus 1 `Wysłane` row. The 15th order is `Oczekujące` (pending). It is in none of the three counts and still counts toward revenue. The revenue of 7 255,95 equals the 15 rows minus the `Zwrot` row (349,00) and the `Anulowane` row (178,00). The rules are in [`app/transforms/ecommerce_transform.py`](../app/transforms/ecommerce_transform.py) and [`app/sources/csv_mapper.py`](../app/sources/csv_mapper.py).
 
 ## Two design decisions
 
