@@ -50,7 +50,7 @@ The response also reported `rows: 15`, `confidence: 1.0` and `ready: true`. `con
 - `narrative_source`: `TEMPLATE`
 - `error`: `null`
 
-The report is then available from `GET /reports/ecommerce_demo/latest` with `fmt=md`, `fmt=json` or `fmt=html`. The flow is described in the [README](../README.md).
+The report of this run is then available from `GET /reports/run/{run_id}` with `fmt=md`, `fmt=json` or `fmt=html`, where `run_id` comes from the run response. `GET /reports/ecommerce_demo/latest` serves the last report written for the pipeline. The flow is described in the [README](../README.md).
 
 ## Step 3: what the report says
 
@@ -92,11 +92,14 @@ From a fresh clone, Python 3.12.3, run on 2026-11-30:
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
 export DAAS_API_KEY="$(openssl rand -hex 32)"
-export DUCKDB_PATH=/tmp/daas-demo/daas.duckdb REPORTS_DIR=/tmp/daas-demo/reports
 python -m app.main &
 for i in $(seq 30); do curl -sf localhost:8000/health >/dev/null && break; sleep 1; done
-curl -s -H "X-API-Key: $DAAS_API_KEY" -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Demo Shop" localhost:8000/upload
-curl -s -X POST localhost:8000/run -H "X-API-Key: $DAAS_API_KEY" -H "Content-Type: application/json" -d '{"pipeline":"ecommerce_demo","upload_id":"<upload_id from the upload response>","client_name":"Demo Shop"}'
-curl -s -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/ecommerce_demo/latest?fmt=md"
-curl -s -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/ecommerce_demo/latest?fmt=json"
+UPLOAD=$(curl -fsS -H "X-API-Key: $DAAS_API_KEY" -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Demo Shop" localhost:8000/upload)
+printf '%s\n' "$UPLOAD"
+PAYLOAD=$(printf '%s' "$UPLOAD" | python -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["run_payload"]))')
+RUN=$(curl -fsS -X POST localhost:8000/run -H "X-API-Key: $DAAS_API_KEY" -H "Content-Type: application/json" -d "$PAYLOAD")
+printf '%s\n' "$RUN"
+RUN_ID=$(printf '%s' "$RUN" | python -c 'import json, sys; print(json.load(sys.stdin)["run_id"])')
+curl -fsS -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/run/$RUN_ID?fmt=md"
+curl -fsS -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/run/$RUN_ID?fmt=json"
 ```
