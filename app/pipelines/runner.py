@@ -15,6 +15,7 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.models import DataStatus, PipelineInfo, RunRequest, RunResult, RunStatus
+from app.core.pipeline_catalog import CATALOG
 from app.reporting.generator import ReportGenerator
 from app.sources.cs2_source import CS2Source, SourceResult
 from app.sources.ecommerce_source import EcommerceSource
@@ -30,22 +31,14 @@ log = logging.getLogger(__name__)
 ProgressCallback = Callable[[int, str], None]
 
 
+#: Rejestr potokow dla tras i MCP, budowany z katalogu (`app.core.pipeline_catalog`), klucz = nazwa zapisywana.
 PIPELINES: dict[str, dict[str, Any]] = {
-    "cs2_demo": {
-        "description": "CS2 portfolio pipeline: win rate, K/D, rating, ADR, form score",
-        "domain": "esports",
-        "required_secrets": ["FACEIT_API_KEY"],
-    },
-    "ecommerce_demo": {
-        "description": "E-Commerce B2B demo: zamówienia, przychód, zysk, marża, anomalie, top kategorie",
-        "domain": "ecommerce",
-        "required_secrets": ["APIFY_TOKEN"],
-    },
-    "uksc_evidence": {
-        "description": "Kolektor artefaktów UKSC: kontrole techniczne stacji Windows zmapowane na art. 8 UKSC (paczka z uksc-collector.ps1)",
-        "domain": "compliance",
-        "required_secrets": [],
-    },
+    spec.id: {
+        "description": spec.description,
+        "domain": spec.domain,
+        "required_secrets": list(spec.required_secrets),
+    }
+    for spec in CATALOG
 }
 
 

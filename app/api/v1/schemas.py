@@ -10,11 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from app.control import scopes as sc
 from app.control.service import is_valid_email, normalize_email
 from app.core.models import PERIOD_MAX_DAYS, check_period_date, check_period_range
+from app.core.pipeline_catalog import PipelineId
 
 Locale = Literal["pl", "en"]
 RoleName = Literal["owner", "admin", "member"]
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
-PipelineId = Literal["cs2_demo", "ecommerce_demo", "uksc_evidence"]
 UploadKind = Literal["csv", "xlsx", "package"]
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 

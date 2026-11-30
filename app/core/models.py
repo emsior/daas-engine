@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-PipelineName = Literal["cs2_demo", "ecommerce_demo", "uksc_evidence"]
+from app.core.pipeline_catalog import PipelineName
 
 
 class DataStatus(str, Enum):

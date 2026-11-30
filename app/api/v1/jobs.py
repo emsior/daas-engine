@@ -21,6 +21,7 @@ from app.control.db import get_db
 from app.control.executor import TERMINAL, StreamSlot
 from app.control.models import Job, Upload
 from app.control.types import utcnow
+from app.core import pipeline_catalog
 from app.core.ratelimit_v1 import enforce, principal_key
 
 log = logging.getLogger(__name__)
@@ -32,12 +33,8 @@ MAX_PENDING_JOBS = 20
 _READ = org_access(sc.RUNS_READ)
 _WRITE = org_access(sc.RUNS_WRITE)
 
-#: Rodzaj uploadu akceptowany przez pipeline. `None` = pipeline nie czyta pliku klienta.
-PIPELINE_UPLOAD_KINDS: dict[str, tuple[str, ...] | None] = {
-    "ecommerce_demo": ("csv", "xlsx"),
-    "uksc_evidence": ("package",),
-    "cs2_demo": None,
-}
+#: Rodzaj uploadu akceptowany przez pipeline (z katalogu potokow). `None` = pipeline nie czyta pliku klienta.
+PIPELINE_UPLOAD_KINDS: dict[str, tuple[str, ...] | None] = pipeline_catalog.upload_kinds_by_pipeline()
 
 
 def job_out(job: Job) -> JobOut:
@@ -49,7 +46,7 @@ def check_period(body: JobCreate) -> None:
     po dacie zamowienia. Inny pipeline -> 422 `period_not_supported` (zamiast po cichu policzyc wszystko)."""
     if body.period_from is None and body.period_to is None:
         return
-    if "csv" not in (PIPELINE_UPLOAD_KINDS[body.pipeline] or ()):
+    if not pipeline_catalog.spec_of(body.pipeline).supports_period:
         raise ProblemError(422, "period_not_supported", f"pipeline {body.pipeline} ignores period_from/period_to")
 
 

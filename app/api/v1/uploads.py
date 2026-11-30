@@ -24,7 +24,7 @@ from app.control.db import get_db
 from app.control.ids import new_upload_id
 from app.control.models import OrgSchedule, Upload
 from app.control.types import utcnow
-from app.core import xlsx_import
+from app.core import pipeline_catalog, xlsx_import
 from app.core.models import UkscPackage
 from app.core.ratelimit_v1 import enforce
 from app.core.upload_guard import (
@@ -52,7 +52,7 @@ _WRITE = org_access(sc.UPLOADS_WRITE)
 
 #: Rozszerzenie pliku klienta -> rodzaj uploadu i pipeline proponowany do uruchomienia.
 KINDS = {".csv": "csv", ".xlsx": "xlsx", ".json": "package"}
-SUGGESTED_PIPELINE = {"csv": "ecommerce_demo", "xlsx": "ecommerce_demo", "package": "uksc_evidence"}
+SUGGESTED_PIPELINE = pipeline_catalog.suggested_pipeline_by_kind()
 
 
 def _kind_of(filename: str | None) -> str:
