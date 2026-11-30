@@ -173,7 +173,7 @@ Legacy routes exist only in `DAAS_MODE=selfhost` (organization `default`, key fr
 |---|---|---|
 | POST | `/upload` | upload a CSV or XLSX (only; collector packages go through the v1 route, see below) |
 | POST | `/run` | run a pipeline synchronously (answer carries `report_path` and `report_html_path`) |
-| GET | `/pipelines` | list pipelines |
+| GET | `/pipelines` | list pipelines (with `canonical_name`, `required_secrets`, `optional_secrets` and the expected data status) |
 | GET | `/runs`, `/runs/{run_id}`, `/runs/latest` | list and read runs |
 | GET | `/reports/{pipeline}/latest?fmt=html\|md\|json` | the latest report of a pipeline |
 | GET | `/reports/run/{run_id}?fmt=html\|md\|json` | the report of one run by id (the value `report_html_path` from `POST /run` points here) |
@@ -187,9 +187,11 @@ For every format returned by the legacy `GET /reports/...` routes, `X-Report-SHA
 
 | `pipeline` | Input | Upload kind |
 |---|---|---|
-| `ecommerce_demo` | order export: revenue, cost, margin, week-over-week | `csv` or `xlsx` |
+| `ecommerce_demo` | order export: revenue, cost, margin, week-over-week (canonical name `sales_weekly`, see below) | `csv` or `xlsx` |
 | `uksc_evidence` | JSON package from the local collector (`tools/uksc-collector.ps1`): control, requirement, status, artifact hash | `package` |
 | `cs2_demo` | esports statistics (public API or sample data) | none |
+
+`sales_weekly` is the canonical name of `ecommerce_demo`. The selfhost routes `POST /run` and `GET /reports/{pipeline}/latest` accept both names; runs, report files (`ecommerce_demo_latest.*`) and responses keep `ecommerce_demo`. API v1 jobs and the MCP tools accept `ecommerce_demo` only for now. A run from an uploaded file needs no `APIFY_TOKEN`: the token only enables the optional Apify source, which is why `GET /pipelines` lists it under `optional_secrets`.
 
 ## From file to report
 
