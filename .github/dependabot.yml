@@ -32,7 +32,9 @@ updates:
     cooldown: { default-days: 7 }
     open-pull-requests-limit: 5
     groups:
-      web-deps: { patterns: ["*"] }
+      # tylko minor i patch: skok wersji glownej (np. TypeScript 5 -> 7) nie wchodzi do grupy;
+      # wg dokumentacji Dependabot zglasza go osobnym PR-em
+      web-deps: { patterns: ["*"], update-types: ["minor", "patch"] }
   - package-ecosystem: "docker"
     directory: "/web"
     schedule: { interval: "weekly", day: "monday" }
