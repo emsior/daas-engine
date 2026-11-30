@@ -191,7 +191,7 @@ For every format returned by the legacy `GET /reports/...` routes, `X-Report-SHA
 | `uksc_evidence` | JSON package from the local collector (`tools/uksc-collector.ps1`): control, requirement, status, artifact hash | `package` |
 | `cs2_demo` | esports statistics (public API or sample data) | none |
 
-`sales_weekly` is the canonical name of `ecommerce_demo`. The selfhost routes `POST /run` and `GET /reports/{pipeline}/latest` accept both names; runs, report files (`ecommerce_demo_latest.*`) and responses keep `ecommerce_demo`. API v1 jobs and the MCP tools accept `ecommerce_demo` only for now. A run from an uploaded file needs no `APIFY_TOKEN`: the token only enables the optional Apify source, which is why `GET /pipelines` lists it under `optional_secrets`.
+`sales_weekly` is the canonical name of `ecommerce_demo`. The selfhost routes `POST /run`, `GET /reports/{pipeline}/latest` and `GET /runs/latest?pipeline=` accept both names; runs, report files (`ecommerce_demo_latest.*`) and responses keep `ecommerce_demo`. API v1 jobs and the MCP tools accept `ecommerce_demo` only for now. A run from an uploaded file needs no `APIFY_TOKEN`: the token only enables the optional Apify source, which is why `GET /pipelines` lists it under `optional_secrets`. `secrets_present` covers `required_secrets` only, so it is `true` for `ecommerce_demo` without the token; `expected_data_status` tells whether a run without a file gets live or sample data.
 
 ## From file to report
 

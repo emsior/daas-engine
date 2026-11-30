@@ -122,3 +122,10 @@ def test_selfhost_latest_run_filter_accepts_the_alias(client: TestClient):
     assert by_alias.json()["run_id"] == run_id
     assert by_alias.json()["pipeline"] == "ecommerce_demo"
     assert client.get("/runs/latest", params={"pipeline": "ecommerce_demo"}).json()["run_id"] == run_id
+
+
+def test_secrets_present_covers_only_required_secrets(client: TestClient):
+    # bez APIFY_TOKEN: zaden sekret nie jest wymagany (secrets_present), a bez pliku dane sa przykladowe
+    sales = {p["name"]: p for p in client.get("/pipelines").json()}["ecommerce_demo"]
+    assert sales["secrets_present"] is True
+    assert sales["expected_data_status"] == "MOCK_DATA"

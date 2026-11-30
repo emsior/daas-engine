@@ -272,7 +272,7 @@ Samodzielny plik (inline CSS, bez zależności zewnętrznych), otwiera się z dy
 1. `app/sources/<x>_source.py` — klasa z `fetch(force_mock) -> SourceResult` (LIVE → fixture).
 2. `app/transforms/<x>_transform.py` — `transform_<x>(records) -> Metrics` (Pydantic).
 3. Tabela w `SCHEMA_SQL` + metoda `write_<x>` w `duckdb_client.py`.
-4. Wpis w `PIPELINES` i gałąź w `PipelineRunner.run`.
+4. Wpis `PipelineSpec` w `CATALOG` (`app/core/pipeline_catalog.py`), nazwa w literałach `PipelineId`/`PipelineName` w tym samym module (pilnuje tego test) i gałąź w `PipelineRunner.run`.
 5. Renderer Markdown w `reporting/generator.py`.
 
 Kontrakt API i workflow n8n nie zmieniają się.
