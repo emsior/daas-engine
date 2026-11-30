@@ -222,7 +222,8 @@ async def run(request: Request):
 
 @router.get("/runs/latest", response_model=RunResult, tags=["runs"])
 def runs_latest(request: Request, pipeline: str | None = Query(default=None)) -> RunResult:
-    row = _runner(request).db.latest_run(pipeline)
+    # alias `sales_weekly` -> nazwa zapisywana `ecommerce_demo` (filtr runow dziala na nazwach zapisywanych)
+    row = _runner(request).db.latest_run(stored_name(pipeline) if pipeline else None)
     if not row:
         raise HTTPException(status_code=404, detail="no runs yet")
     return redact_run(RunResult.model_validate(row))

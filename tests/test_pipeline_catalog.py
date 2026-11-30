@@ -113,3 +113,12 @@ def test_optional_token_makes_the_expected_data_live(settings: Settings):
     by_name = {p.name: p for p in runner.list_pipelines()}
     assert by_name["ecommerce_demo"].expected_data_status.value == "LIVE_DATA"
     assert by_name["ecommerce_demo"].secrets_present is True
+
+
+def test_selfhost_latest_run_filter_accepts_the_alias(client: TestClient):
+    run_id = client.post("/run", json={"pipeline": "sales_weekly"}).json()["run_id"]
+    by_alias = client.get("/runs/latest", params={"pipeline": "sales_weekly"})
+    assert by_alias.status_code == 200, by_alias.text
+    assert by_alias.json()["run_id"] == run_id
+    assert by_alias.json()["pipeline"] == "ecommerce_demo"
+    assert client.get("/runs/latest", params={"pipeline": "ecommerce_demo"}).json()["run_id"] == run_id
