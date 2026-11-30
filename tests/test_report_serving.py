@@ -75,7 +75,8 @@ def test_selfhost_openapi_describes_the_run_request_body(client: TestClient):
     schema = request_body["content"]["application/json"]["schema"]
     assert {"pipeline", "upload_id", "force_mock", "notify", "source_path"} <= schema["properties"].keys()
     assert schema["required"] == ["pipeline"]
-    assert schema["properties"]["pipeline"]["enum"] == ["cs2_demo", "ecommerce_demo", "uksc_evidence"]
+    # `sales_weekly`: nazwa kanoniczna `ecommerce_demo`, przyjmowana przez selfhost `/run` (zapis jako `ecommerce_demo`)
+    assert schema["properties"]["pipeline"]["enum"] == ["cs2_demo", "ecommerce_demo", "uksc_evidence", "sales_weekly"]
     assert schema["properties"]["force_mock"]["default"] is False
     assert schema["properties"]["notify"]["default"] is False
     assert "422" in operation["responses"]
