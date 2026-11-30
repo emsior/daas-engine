@@ -32,9 +32,22 @@ updates:
     cooldown: { default-days: 7 }
     open-pull-requests-limit: 5
     groups:
-      # tylko minor i patch: skok wersji glownej (np. TypeScript 5 -> 7) nie wchodzi do grupy;
-      # wg dokumentacji Dependabot zglasza go osobnym PR-em
-      web-deps: { patterns: ["*"], update-types: ["minor", "patch"] }
+      # tylko minor i patch: skok wersji glownej nie wchodzi do grupy; wg dokumentacji Dependabot zglasza go
+      # osobnym PR-em (poza pakietami z listy ignore nizej).
+      # @playwright/test poza grupa: 1.64 wywracalo e2e w WebKicie (naruszenia CSP), wiec jego PR idzie osobno i nie blokuje reszty.
+      web-deps: { patterns: ["*"], exclude-patterns: ["@playwright/test"], update-types: ["minor", "patch"] }
+    # wersje glowne wstrzymane swiadomie (jak w niescalonym #18 i przy zamknieciu #20; wtedy jsdom 30), stan 30.11.2026;
+    # wpis usunac, gdy zniknie jego przeszkoda (jsdom: Node w CI >= 22.22.2; typescript, eslint: migracja)
+    ignore:
+      # TypeScript 6 i 7: openapi-typescript 7.13 wymaga TypeScript ^5, a typescript-eslint 8.71 (z eslint-config-next 16.4) wymaga < 6.1
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # ESLint 10: eslint-plugin-react 7.37, eslint-plugin-import 2.32 i eslint-plugin-jsx-a11y 6.10 (z eslint-config-next 16.4) wspieraja najwyzej ESLint 9
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      # jsdom 31: pole engines wymaga Node ^22.22.2 w linii 22, a CI ma Node 22.22.0 (podniesienie Node = osobna decyzja)
+      - dependency-name: "jsdom"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
     directory: "/web"
     schedule: { interval: "weekly", day: "monday" }
