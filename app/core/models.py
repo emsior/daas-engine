@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.pipeline_catalog import PipelineName
+from app.core.pipeline_catalog import PipelineName, stored_name
 
 
 class DataStatus(str, Enum):
@@ -71,6 +71,12 @@ class RunRequest(BaseModel):
         default=None, description="Last day of the requested period (inclusive; not before period_from and at most "
                                   "400 days after it); ecommerce_demo counts only orders dated on or before it. "
                                   "Null = no upper bound")
+
+    @field_validator("pipeline")
+    @classmethod
+    def _stored_pipeline(cls, value: str) -> str:
+        # alias (`sales_weekly`) -> nazwa zapisywana (`ecommerce_demo`): baza, pliki raportow i odpowiedzi bez zmian
+        return stored_name(value)
 
     @field_validator("period_from", "period_to")
     @classmethod

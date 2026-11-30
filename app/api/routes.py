@@ -31,6 +31,7 @@ from app.core.models import (
     UploadResponse,
 )
 from app.core.observability import get_request_id
+from app.core.pipeline_catalog import stored_name
 from app.core.ratelimit import limit_ip, limit_run, limit_upload
 from app.core.redact import redact_run
 from app.core.upload_guard import (
@@ -413,6 +414,7 @@ async def upload(request: Request, file: UploadFile = File(...),
 # ---------------------------------------------------------------------------
 @router.get("/reports/{pipeline}/latest", tags=["runs"])
 def report_latest(pipeline: str, request: Request, fmt: str = Query(default="html", pattern="^(html|md|json)$")):
+    pipeline = stored_name(pipeline)  # alias `sales_weekly` -> plik `ecommerce_demo_latest.*`
     if pipeline not in PIPELINES:
         raise HTTPException(status_code=404, detail=f"unknown pipeline: {pipeline}")
     path = _runner(request).settings.reports_path / f"{pipeline}_latest.{fmt}"

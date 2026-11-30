@@ -12,6 +12,8 @@ from typing import Literal
 CS2_DEMO = "cs2_demo"
 ECOMMERCE_DEMO = "ecommerce_demo"
 UKSC_EVIDENCE = "uksc_evidence"
+#: nazwa kanoniczna potoku sprzedazy; `ecommerce_demo` zostaje nazwa zapisywana (alias wsteczny)
+SALES_WEEKLY = "sales_weekly"
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,10 @@ class PipelineSpec:
     supports_period: bool
     #: sekrety potrzebne do danych na zywo ze zrodla API (bez nich: fixture albo plik klienta)
     required_secrets: tuple[str, ...] = ()
+    #: nazwa, ktorej uzywac dalej, gdy rozni sie od `id`; `None` = `id`
+    canonical: str | None = None
+    #: dodatkowe nazwy przyjmowane na wejsciu tras selfhost (zapisywane jako `id`)
+    aliases: tuple[str, ...] = ()
 
 
 CATALOG: tuple[PipelineSpec, ...] = (
@@ -44,6 +50,8 @@ CATALOG: tuple[PipelineSpec, ...] = (
         upload_kinds=("csv", "xlsx"),
         supports_period=True,
         required_secrets=("APIFY_TOKEN",),
+        canonical=SALES_WEEKLY,
+        aliases=(SALES_WEEKLY,),
     ),
     PipelineSpec(
         id=UKSC_EVIDENCE,
@@ -59,20 +67,33 @@ CATALOG: tuple[PipelineSpec, ...] = (
 PIPELINE_IDS: tuple[str, ...] = tuple(spec.id for spec in CATALOG)
 
 #: dodatkowe nazwy przyjmowane na wejsciu -> nazwa zapisywana
-ALIASES: dict[str, str] = {}
+ALIASES: dict[str, str] = {alias: spec.id for spec in CATALOG for alias in spec.aliases}
 
 # `Literal` wymaga literalow, nie zmiennych: listy ponizej musza odpowiadac katalogowi (pilnuje tego test).
 #: nazwa potoku w API v1 i MCP (zawsze nazwa zapisywana)
 PipelineId = Literal["cs2_demo", "ecommerce_demo", "uksc_evidence"]
-#: nazwa potoku na wejsciu tras selfhost
-PipelineName = Literal["cs2_demo", "ecommerce_demo", "uksc_evidence"]
+#: nazwa potoku na wejsciu tras selfhost: nazwy zapisywane i aliasy
+PipelineName = Literal["cs2_demo", "ecommerce_demo", "uksc_evidence", "sales_weekly"]
 
 _BY_ID: dict[str, PipelineSpec] = {spec.id: spec for spec in CATALOG}
 
 
+def stored_name(name: str) -> str:
+    """Nazwa zapisywana dla nazwy z wejscia: alias -> `id`; kazda inna nazwa bez zmian."""
+    return ALIASES.get(name, name)
+
+
+def canonical_name(name: str) -> str:
+    """Nazwa, ktorej uzywac dalej (`sales_weekly` dla `ecommerce_demo`); nieznana nazwa bez zmian."""
+    spec = _BY_ID.get(stored_name(name))
+    if spec is None:
+        return name
+    return spec.canonical or spec.id
+
+
 def spec_of(name: str) -> PipelineSpec:
-    """Opis potoku po nazwie zapisywanej; nieznana nazwa = `KeyError`."""
-    return _BY_ID[name]
+    """Opis potoku po nazwie zapisywanej albo aliasie; nieznana nazwa = `KeyError`."""
+    return _BY_ID[stored_name(name)]
 
 
 def upload_kinds_by_pipeline() -> dict[str, tuple[str, ...] | None]:
