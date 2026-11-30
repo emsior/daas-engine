@@ -28,6 +28,8 @@ class PipelineSpec:
     supports_period: bool
     #: sekrety potrzebne do danych na zywo ze zrodla API (bez nich: fixture albo plik klienta)
     required_secrets: tuple[str, ...] = ()
+    #: sekrety opcjonalnego zrodla API; bez nich potok czyta plik klienta albo dane przykladowe
+    optional_secrets: tuple[str, ...] = ()
     #: nazwa, ktorej uzywac dalej, gdy rozni sie od `id`; `None` = `id`
     canonical: str | None = None
     #: dodatkowe nazwy przyjmowane na wejsciu tras selfhost (zapisywane jako `id`)
@@ -45,11 +47,12 @@ CATALOG: tuple[PipelineSpec, ...] = (
     ),
     PipelineSpec(
         id=ECOMMERCE_DEMO,
-        description="E-Commerce B2B demo: zamówienia, przychód, zysk, marża, anomalie, top kategorie",
+        description="Weekly sales report from a CSV/XLSX order export: revenue, cost, profit, margin, "
+                    "week-over-week change, anomalies, top categories",
         domain="ecommerce",
         upload_kinds=("csv", "xlsx"),
         supports_period=True,
-        required_secrets=("APIFY_TOKEN",),
+        optional_secrets=("APIFY_TOKEN",),
         canonical=SALES_WEEKLY,
         aliases=(SALES_WEEKLY,),
     ),

@@ -91,3 +91,25 @@ def test_api_v1_jobs_accept_only_stored_names(cloud_client: TestClient, cloud_se
     r = cloud_client.post(jobs_url(org.org_id), json={"pipeline": "sales_weekly", "force_mock": True},
                           headers=key_headers(org.api_key))
     assert r.status_code == 422, r.text
+
+
+def test_pipelines_listing_shows_the_canonical_name_and_the_optional_token(client: TestClient):
+    by_name = {p["name"]: p for p in client.get("/pipelines").json()}
+    assert set(by_name) == set(catalog.PIPELINE_IDS)  # alias nie jest osobnym potokiem
+    sales = by_name["ecommerce_demo"]
+    assert sales["canonical_name"] == "sales_weekly"
+    assert sales["description"].startswith("Weekly sales report")
+    # bieg z pliku klienta nie potrzebuje tokenu; token wlacza tylko opcjonalne zrodlo API
+    assert sales["required_secrets"] == [] and sales["optional_secrets"] == ["APIFY_TOKEN"]
+    assert sales["expected_data_status"] == "MOCK_DATA"  # bez tokenu i bez pliku: dane przykladowe
+    assert by_name["cs2_demo"]["canonical_name"] == "cs2_demo"
+    assert by_name["uksc_evidence"]["optional_secrets"] == []
+
+
+def test_optional_token_makes_the_expected_data_live(settings: Settings):
+    from app.pipelines.runner import PipelineRunner
+
+    runner = PipelineRunner(settings.model_copy(update={"apify_token": "TEST-apify-token"}))
+    by_name = {p.name: p for p in runner.list_pipelines()}
+    assert by_name["ecommerce_demo"].expected_data_status.value == "LIVE_DATA"
+    assert by_name["ecommerce_demo"].secrets_present is True

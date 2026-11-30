@@ -130,9 +130,13 @@ class RunResult(BaseModel):
 
 class PipelineInfo(BaseModel):
     name: str
+    #: nazwa, ktorej uzywac dalej (`sales_weekly` dla `ecommerce_demo`); `name` zostaje nazwa zapisywana
+    canonical_name: str
     description: str
     domain: str
     required_secrets: list[str]
+    #: sekrety opcjonalnego zrodla API: bez nich bieg czyta plik klienta albo dane przykladowe
+    optional_secrets: list[str] = Field(default_factory=list)
     secrets_present: bool
     expected_data_status: DataStatus
 

@@ -15,7 +15,7 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.models import DataStatus, PipelineInfo, RunRequest, RunResult, RunStatus
-from app.core.pipeline_catalog import CATALOG
+from app.core.pipeline_catalog import CATALOG, canonical_name
 from app.reporting.generator import ReportGenerator
 from app.sources.cs2_source import CS2Source, SourceResult
 from app.sources.ecommerce_source import EcommerceSource
@@ -37,6 +37,7 @@ PIPELINES: dict[str, dict[str, Any]] = {
         "description": spec.description,
         "domain": spec.domain,
         "required_secrets": list(spec.required_secrets),
+        "optional_secrets": list(spec.optional_secrets),
     }
     for spec in CATALOG
 }
@@ -52,15 +53,20 @@ class PipelineRunner:
     def list_pipelines(self) -> list[PipelineInfo]:
         status = self.settings.secrets_status()
         out = []
-        for name, meta in PIPELINES.items():
-            present = all(status.get(s, False) for s in meta["required_secrets"])
+        for spec in CATALOG:
+            present = all(status.get(s, False) for s in spec.required_secrets)
+            # dane na zywo bez pliku klienta: wymagane sekrety plus co najmniej jeden opcjonalny, jesli sa
+            optional = [status.get(s, False) for s in spec.optional_secrets]
+            live = present and (not optional or any(optional))
             out.append(PipelineInfo(
-                name=name,
-                description=meta["description"],
-                domain=meta["domain"],
-                required_secrets=meta["required_secrets"],
+                name=spec.id,
+                canonical_name=canonical_name(spec.id),
+                description=spec.description,
+                domain=spec.domain,
+                required_secrets=list(spec.required_secrets),
+                optional_secrets=list(spec.optional_secrets),
                 secrets_present=present,
-                expected_data_status=DataStatus.LIVE_DATA if present else DataStatus.MOCK_DATA,
+                expected_data_status=DataStatus.LIVE_DATA if live else DataStatus.MOCK_DATA,
             ))
         return out
 
