@@ -244,6 +244,7 @@ Network failures (timeouts, `401`, upstream schema changes) trigger the same fal
 | [`docs/SECURITY.md`](docs/SECURITY.md) | threat model, controls, known limitations, how to report |
 | [`docs/DPA_v1_PL.md`](docs/DPA_v1_PL.md) | data processing agreement, version 1 (draft awaiting legal review) |
 | [`docs/pilot/`](docs/pilot) | pilot offer, input requirements, onboarding, demo script (Polish) |
+| [`docs/CASE_STUDY.md`](docs/CASE_STUDY.md) | worked example: one sales export, the detected column mapping, three report figures and two design decisions |
 | [`CHANGELOG.md`](CHANGELOG.md) | history of changes |
 | [`docs/PROCESS.md`](docs/PROCESS.md) | how the project is built with AI coding agents |
 | [`docs/history/VALIDATION.md`](docs/history/VALIDATION.md) | historical manual validation checklist from v0.x (September 2026, Polish) |
