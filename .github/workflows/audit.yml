@@ -1,0 +1,71 @@
+name: Audit
+
+# Cotygodniowy audyt zaleznosci na galezi domyslnej. Nowa podatnosc w przypietej zaleznosci ma wyjsc tutaj,
+# a nie dopiero przy cudzym PR: joby security i web w ci.yml uruchamiaja sie tylko przy pushu i PR.
+# Polecenia i wersje narzedzi sa takie same jak w ci.yml; przy zmianie wersji zmienic oba pliki.
+# Harmonogram dziala wylacznie na galezi domyslnej. W publicznym repo GitHub wylacza go po 60 dniach
+# bez aktywnosci. Powiadomienie o nieudanym przebiegu dostaje jedna osoba: ta, ktora ostatnio zmienila crona,
+# a po ponownym wlaczeniu wylaczonego workflowu ta, ktora go wlaczyla.
+on:
+  schedule:
+    - cron: "17 5 * * 1" # poniedzialek 05:17 UTC
+  workflow_dispatch:
+  # Nigdy pull_request_target. Tylko gdy PR zmienia ten plik, zeby zmiana workflowu byla sprawdzona przed scaleniem.
+  # Jobow pip-audit i npm-audit nie dodawac do wymaganych checkow: przy filtrze paths zostalyby "Pending"
+  # na kazdym PR, ktory tego pliku nie zmienia.
+  pull_request:
+    paths:
+      - .github/workflows/audit.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Akcje przypiete do pelnego SHA (tag w komentarzu). Aktualizuje je Dependabot.
+jobs:
+  pip-audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: pip install "pip-audit==2.10.1" # ta sama wersja co w ci.yml (job security)
+      - name: Znane podatnosci zaleznosci (pip-audit)
+        # to samo wywolanie co w ci.yml: wersje i hashe czytane z lockow, bez instalowania pakietow
+        run: pip-audit -r requirements.lock -r requirements-postgres.lock --require-hashes --disable-pip --progress-spinner off
+
+  npm-audit:
+    name: npm-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node 22 LTS jak w ci.yml (job web): archiwum nodejs.org, suma SHA-256 z SHASUMS256.txt.
+      - name: Node.js 22
+        working-directory: .
+        env:
+          NODE_VERSION: v22.22.0
+          NODE_SHA256: 9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/node.tar.xz" "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz"
+          echo "${NODE_SHA256}  ${RUNNER_TEMP}/node.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/node"
+          tar -xJf "$RUNNER_TEMP/node.tar.xz" -C "$RUNNER_TEMP/node" --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+      # tylko zaleznosci produkcyjne i tylko high/critical, jak w ci.yml; audyt czyta package-lock.json, wiec bez npm ci
+      - name: Audit (npm audit, production dependencies)
+        run: npm audit --omit=dev --audit-level=high
