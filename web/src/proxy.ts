@@ -21,18 +21,46 @@ const SESSION_CHECK_TIMEOUT_MS = 3000;
 /** Ścieżki, na które wracamy po logowaniu (`/login?next=`): zgoda dla aplikacji czeka na decyzję. */
 const RETURN_AFTER_LOGIN = ["/oauth/"];
 
+/** Błąd konfiguracji trafia do logu raz na proces, nie przy każdej nawigacji. */
+let missingApiOriginReported = false;
+
+/**
+ * Adres API dla serwerowego sprawdzenia sesji: `API_INTERNAL_ORIGIN`, a bez niego `NEXT_PUBLIC_API_ORIGIN`.
+ * Tylko absolutny adres http(s); pusty (ten sam origin co kokpit) albo inny daje null.
+ */
+function sessionCheckBase(): string | null {
+  const base = (process.env.API_INTERNAL_ORIGIN || API_ORIGIN).replace(/\/+$/, "");
+  try {
+    const { protocol } = new URL(base);
+    return protocol === "http:" || protocol === "https:" ? base : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Zwraca false tylko wtedy, gdy API jednoznacznie odpowiada 401. Awarie API nie wylogowują. */
 async function sessionRejected(request: NextRequest): Promise<boolean> {
-  const base = process.env.API_INTERNAL_ORIGIN || API_ORIGIN || request.nextUrl.origin;
+  const base = sessionCheckBase();
+  if (base === null) {
+    if (!missingApiOriginReported) {
+      missingApiOriginReported = true;
+      console.error(
+        "[proxy] server-side session check is off: set API_INTERNAL_ORIGIN " +
+          "(or an absolute NEXT_PUBLIC_API_ORIGIN) to the http(s) address of the API",
+      );
+    }
+    return false;
+  }
   try {
-    const response = await fetch(`${base.replace(/\/+$/, "")}${API_PREFIX}/me`, {
+    const response = await fetch(`${base}${API_PREFIX}/me`, {
       headers: {
         cookie: request.headers.get("cookie") ?? "",
         accept: "application/json",
         ...forwardedHeaders(request.headers, request.nextUrl.protocol),
       },
       cache: "no-store",
-      signal: AbortSignal.timeout(SESSION_CHECK_TIMEOUT_MS),
+      // limit czasu albo rozłączenie przeglądarki kończy sprawdzenie
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(SESSION_CHECK_TIMEOUT_MS)]),
     });
     return response.status === 401;
   } catch {
@@ -84,7 +112,8 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      source: "/((?!_next/static|_next/image|favicon.ico|robots.txt|samples/).*)",
+      // `/api/` należy do API (Caddy: /api/* -> api); kokpit nie ma tras API
+      source: "/((?!api/|_next/static|_next/image|favicon.ico|robots.txt|samples/).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

@@ -25,10 +25,10 @@ PORT=3000 HOSTNAME=0.0.0.0 node .next/standalone/server.js
 
 ## Zmienne środowiskowe
 
-| Zmienna                  | Kiedy czytana                           | Domyślnie                                           | Znaczenie                                                                                                                                                          |
-| ------------------------ | --------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `NEXT_PUBLIC_API_ORIGIN` | **build** (wstawiana do paczki) i proxy | `http://127.0.0.1:8000`                             | Origin API. Pusty (`NEXT_PUBLIC_API_ORIGIN=`) = ten sam origin co kokpit (Caddy: `/api/*` do API, reszta do kokpitu). Trafia do `connect-src` i `frame-src` w CSP. |
-| `API_INTERNAL_ORIGIN`    | runtime (serwer)                        | `NEXT_PUBLIC_API_ORIGIN`, a gdy pusty adres kokpitu | Adres, pod którym serwer kokpitu pyta `GET /api/v1/me` (przekierowanie na `/login`). W compose np. `http://api:8000`.                                              |
+| Zmienna                  | Kiedy czytana                           | Domyślnie                | Znaczenie                                                                                                                                                                                                                                                           |
+| ------------------------ | --------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_ORIGIN` | **build** (wstawiana do paczki) i proxy | `http://127.0.0.1:8000`  | Origin API. Pusty (`NEXT_PUBLIC_API_ORIGIN=`) = ten sam origin co kokpit (Caddy: `/api/*` do API, reszta do kokpitu). Trafia do `connect-src` i `frame-src` w CSP.                                                                                                  |
+| `API_INTERNAL_ORIGIN`    | runtime (serwer)                        | `NEXT_PUBLIC_API_ORIGIN` | Absolutny adres http(s), pod którym serwer kokpitu pyta `GET /api/v1/me` (przekierowanie na `/login`). W compose np. `http://api:8000`. Wymagany przy pustym `NEXT_PUBLIC_API_ORIGIN`: bez niego serwer nie sprawdza sesji i raz zapisuje w logu błąd konfiguracji. |
 
 Proxy kokpitu przekazuje do serwerowego `GET /api/v1/me` pierwszy adres z `x-forwarded-for` oraz `x-forwarded-proto` przychodzącego żądania (ustawia je Caddy), żeby limit per IP w API liczył klientów, a nie kontener `web`.
 

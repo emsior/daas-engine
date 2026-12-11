@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { proxy } from "./proxy";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { config, proxy } from "./proxy";
+
+/** Świeży moduł proxy: `NEXT_PUBLIC_API_ORIGIN` jest czytane przy imporcie `@/lib/env`. */
+async function freshProxy() {
+  vi.resetModules();
+  return (await import("./proxy")).proxy;
+}
 
 describe("proxy: sprawdzenie sesji w API", () => {
   const fetchMock = vi.fn<typeof fetch>();
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it("woła GET /api/v1/me z ciasteczkiem oraz x-forwarded-for i x-forwarded-proto klienta", async () => {
@@ -48,5 +57,57 @@ describe("proxy: sprawdzenie sesji w API", () => {
     expect(location.searchParams.get("next")).toBe(
       "/oauth/consent?request=01ARZ3NDEKTSV4RRFFQ69G5FAV",
     );
+  });
+
+  it("pyta API pod API_INTERNAL_ORIGIN (bez końcowego ukośnika)", async () => {
+    vi.stubEnv("API_INTERNAL_ORIGIN", "http://api:8000/");
+    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await proxy(new NextRequest("https://app.example.test/upload"));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://api:8000/api/v1/me");
+  });
+
+  it.each([
+    ["pusty adres API", ""],
+    ["adres bez schematu http(s)", "api:8000"],
+    ["adres względny", "/api"],
+  ])("%s: nie sprawdza sesji i raz zapisuje błąd konfiguracji", async (_case, internalOrigin) => {
+    vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "");
+    vi.stubEnv("API_INTERNAL_ORIGIN", internalOrigin);
+    const isolated = await freshProxy();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", fetchMock);
+    const first = await isolated(new NextRequest("http://app.example.test/upload"));
+    await isolated(new NextRequest("http://app.example.test/settings"));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(first.status).toBe(200);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain("API_INTERNAL_ORIGIN");
+  });
+
+  it("przerywa sprawdzenie sesji razem z żądaniem przeglądarki", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const browser = new AbortController();
+    await proxy(new NextRequest("https://app.example.test/upload", { signal: browser.signal }));
+    const signal = fetchMock.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    browser.abort();
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("proxy: zakres ścieżek (matcher)", () => {
+  type MatcherConfig = Parameters<typeof unstable_doesMiddlewareMatch>[0]["config"];
+
+  it.each([
+    ["/upload", true],
+    ["/settings", true],
+    ["/api-keys", true],
+    ["/api/v1/me", false],
+    ["/api/v1/orgs/01ARZ3NDEKTSV4RRFFQ69G5FAV/runs", false],
+    ["/_next/static/chunks/main.js", false],
+  ])("%s -> %s", (url, expected) => {
+    expect(unstable_doesMiddlewareMatch({ config: config as MatcherConfig, url })).toBe(expected);
   });
 });

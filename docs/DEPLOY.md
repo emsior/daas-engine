@@ -163,7 +163,7 @@ Brak klucza nie jest błędem: pipeline używa danych przykładowych i oznacza w
 
 `deploy/compose.yml` nie używa `env_file`: kontener `api` dostaje wyłącznie zmienne wymienione w jego sekcji `environment` (z `.env`, gdy ustawione). Zmienne źródeł i powiadomień trybu `selfhost` (`FACEIT_*`, `APIFY_*`, `ECOMMERCE_CSV_PATH`, `DISCORD_WEBHOOK_URL`, `DAAS_API_KEY`) i `ANTHROPIC_API_KEY` tam nie trafiają; nową zmienną aplikacji trzeba dopisać do `compose.yml`.
 
-Kokpit czyta w czasie działania jeszcze `API_INTERNAL_ORIGIN` (adres API w sieci compose, `http://api:8000`), którym pyta o sesję przy każdej nawigacji.
+Kokpit czyta w czasie działania jeszcze `API_INTERNAL_ORIGIN` (adres API w sieci compose, `http://api:8000`), którym pyta o sesję przy każdej nawigacji. Przy pustym `NEXT_PUBLIC_API_ORIGIN` jest wymagany: bez niego serwer kokpitu nie sprawdza sesji (nie przekierowuje na `/login`) i zapisuje w logu błąd konfiguracji.
 
 ## Bezpieczeństwo wdrożenia w skrócie
 
