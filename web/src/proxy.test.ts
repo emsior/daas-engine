@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { config, proxy } from "./proxy";
@@ -11,6 +11,10 @@ async function freshProxy() {
 
 describe("proxy: sprawdzenie sesji w API", () => {
   const fetchMock = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    // stały adres API: wynik nie zależy od zmiennych powłoki, w której biegną testy
+    vi.stubEnv("API_INTERNAL_ORIGIN", "http://api.example.test");
+  });
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
@@ -65,6 +69,16 @@ describe("proxy: sprawdzenie sesji w API", () => {
     vi.stubGlobal("fetch", fetchMock);
     await proxy(new NextRequest("https://app.example.test/upload"));
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://api:8000/api/v1/me");
+  });
+
+  it("bez API_INTERNAL_ORIGIN pyta API pod absolutnym NEXT_PUBLIC_API_ORIGIN", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "http://127.0.0.1:8000");
+    vi.stubEnv("API_INTERNAL_ORIGIN", "");
+    const isolated = await freshProxy();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await isolated(new NextRequest("https://app.example.test/upload"));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:8000/api/v1/me");
   });
 
   it.each([
