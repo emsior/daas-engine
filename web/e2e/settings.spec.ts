@@ -49,7 +49,7 @@ test("webhooki: dodanie (sekret pokazany raz), test, usunięcie", async ({ page 
   await dialog.getByRole("button", { name: "Zapisałem sekret" }).click();
   await expect(dialog).toBeHidden();
 
-  const row = page.getByRole("row", { name: new RegExp(url.replace(/[.]/g, "\\.")) });
+  const row = page.getByRole("row", { name: url });
   await expect(row).toContainText("run.finished");
   await expect(row).toContainText("Aktywny");
 
