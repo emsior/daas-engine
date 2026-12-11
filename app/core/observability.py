@@ -9,6 +9,7 @@ Do logow nie trafiaja naglowki ani query string.
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import logging
@@ -17,10 +18,11 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -86,6 +88,44 @@ def configure_logging(level: str = "INFO") -> None:
     handler.setFormatter(JsonFormatter())
     root.addHandler(handler)
     root.setLevel(getattr(logging, level.upper(), logging.INFO))
+
+
+# --------------------------------------------------------------------------- adresy w logu klienta httpx
+#: Ustawiane przez `redacted_request_urls` na czas wywolania: log klienta httpx traci wtedy sciezke i zapytanie adresu.
+_REDACT_REQUEST_URL: contextvars.ContextVar[bool] = contextvars.ContextVar("daas_redact_request_url", default=False)
+
+
+class _RedactRequestUrl(logging.Filter):
+    """Linia `HTTP Request: <metoda> <url> ...` loggera `httpx` bez sciezki i zapytania w bloku `redacted_request_urls`:
+    adres bywa sekretem (Slack i Discord: sciezka, Teams: parametr `sig`, Apify: parametr `token`). Zostaje metoda,
+    schemat, host i status."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if _REDACT_REQUEST_URL.get() and isinstance(args, tuple) and len(args) >= 2 and isinstance(args[1], httpx.URL):
+            record.args = (args[0], f"{args[1].scheme}://{args[1].host}/...", *args[2:])
+        return True
+
+
+_HTTPX_LOG = logging.getLogger("httpx")
+if not any(isinstance(f, _RedactRequestUrl) for f in _HTTPX_LOG.filters):
+    _HTTPX_LOG.addFilter(_RedactRequestUrl())
+
+
+@contextlib.contextmanager
+def redacted_request_urls() -> Iterator[None]:
+    """Blok dla wywolan z sekretem w adresie: linia klienta httpx ma w nim tylko schemat i host (`_RedactRequestUrl`)."""
+    token = _REDACT_REQUEST_URL.set(True)
+    try:
+        yield
+    finally:
+        _REDACT_REQUEST_URL.reset(token)
+
+
+def exception_summary(exc: BaseException) -> str:
+    """Typ wyjatku i status HTTP (jesli jest), bez komunikatu: komunikaty bledow httpx zawieraja pelny adres zadania."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return f"{type(exc).__name__} {status}" if status else type(exc).__name__
 
 
 # --------------------------------------------------------------------------- request-id

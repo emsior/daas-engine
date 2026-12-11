@@ -15,6 +15,7 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.models import DataStatus, PipelineInfo, RunRequest, RunResult, RunStatus
+from app.core.observability import exception_summary, redacted_request_urls
 from app.reporting.generator import ReportGenerator
 from app.sources.cs2_source import CS2Source, SourceResult
 from app.sources.ecommerce_source import EcommerceSource
@@ -209,9 +210,10 @@ class PipelineRunner:
             f"records: {result.records_processed} · {result.execution_time_sec}s · run_id `{result.run_id[:8]}`"
         )
         try:
-            httpx.post(self.settings.discord_webhook_url, json={"content": content}, timeout=5.0)
+            with redacted_request_urls():  # sekret webhooka jest w sciezce adresu
+                httpx.post(self.settings.discord_webhook_url, json={"content": content}, timeout=5.0)
         except Exception as exc:  # noqa: BLE001
-            log.warning("discord notify failed: %s", exc)
+            log.warning("discord notify failed: %s", exception_summary(exc))
 
 
 def _day(value: Any) -> date | None:

@@ -17,6 +17,7 @@ import pandas as pd
 
 from app.core.config import Settings
 from app.core.models import DataStatus, EcommerceOrder
+from app.core.observability import exception_summary, redacted_request_urls
 from app.sources.cs2_source import SourceResult
 
 log = logging.getLogger(__name__)
@@ -55,7 +56,8 @@ class EcommerceSource:
             try:
                 return self._fetch_apify(dataset_id)
             except Exception as exc:  # noqa: BLE001
-                log.warning("Apify fetch failed (%s) -> next source", exc)
+                # sam typ (i status HTTP): komunikat bledu httpx zawiera adres z tokenem
+                log.warning("Apify fetch failed (%s) -> next source", exception_summary(exc))
 
         external = os.getenv("ECOMMERCE_CSV_PATH", "").strip()
         if external and Path(external).exists():
@@ -98,7 +100,8 @@ class EcommerceSource:
 
     def _fetch_apify(self, dataset_id: str) -> SourceResult:
         url = f"https://api.apify.com/v2/datasets/{dataset_id}/items"
-        with httpx.Client(timeout=self.settings.source_timeout_sec) as client:
+        # token idzie w zapytaniu: linia klienta httpx bez sciezki i zapytania
+        with redacted_request_urls(), httpx.Client(timeout=self.settings.source_timeout_sec) as client:
             r = client.get(url, params={"token": self.settings.apify_token, "format": "json", "clean": "true"})
             r.raise_for_status()
             df = pd.DataFrame(r.json())
