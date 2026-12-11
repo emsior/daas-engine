@@ -1,6 +1,8 @@
 """Login CSRF magic linku (M-1): link dziala bez dodatkowego kroku tylko w przegladarce, ktora o niego prosila."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -58,6 +60,19 @@ def test_the_same_browser_reuses_its_nonce_so_older_links_keep_working(cloud_cli
     request_link(cloud_client)
     assert cloud_client.cookies.get("__Host-daas_ml") == nonce
     assert verify(cloud_client, first).status_code == 200
+
+
+def test_a_nonce_cookie_with_a_trailing_newline_gets_a_fresh_nonce(cloud_client, cloud_settings):
+    """`$` przy `re.match` dopuszcza koncowy LF, a Starlette rozkodowuje `\\012` w wartosci w cudzyslowie."""
+    sent = "A" * 43
+    r = cloud_client.post(f"{API}/auth/magic-link", json={"email": EMAIL},
+                          headers={"cookie": f'__Host-daas_ml="{sent}\\012"'})
+    assert r.status_code == 202, r.text
+    header = next(h for h in r.headers.get_list("set-cookie") if h.startswith("__Host-daas_ml="))
+    issued = header.split(";", 1)[0].removeprefix("__Host-daas_ml=")
+    assert re.fullmatch(r"[A-Za-z0-9_-]{32,64}", issued) and issued != sent
+    (link,) = get_rows(cloud_settings, models.MagicLink)
+    assert link.nonce_hash == sha256_hex(issued)
 
 
 def test_cookie_name_without_tls_has_no_host_prefix(cloud_factory):

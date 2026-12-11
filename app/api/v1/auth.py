@@ -117,7 +117,7 @@ async def request_magic_link(body: MagicLinkRequest, request: Request, response:
     # nonce przegladarki: ta sama przegladarka zachowuje go miedzy prosbami (starsze linki dalej dzialaja)
     cookie_name = ml_cookie_name(settings)
     nonce = request.cookies.get(cookie_name, "")
-    if not _NONCE_RE.match(nonce):
+    if not _NONCE_RE.fullmatch(nonce):  # nie `match`: `$` dopuszcza tam koncowy znak nowej linii
         nonce = new_csrf_token()
     ttl = timedelta(minutes=settings.daas_magic_link_ttl_minutes)
     await db.execute(delete(MagicLink).where(MagicLink.expires_at < now - timedelta(days=1)))
