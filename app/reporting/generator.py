@@ -12,7 +12,7 @@ from typing import Any
 from app.core.models import CS2Metrics, DataStatus, EcommerceMetrics, UkscMetrics
 from app.reporting.fmt import pct, pln, pp, sanitize_floats
 from app.reporting.html import render_html
-from app.reporting.narrative import build_narrative, source_label
+from app.reporting.narrative import basis_notes, build_narrative, source_label
 from app.reporting.safe import md_text
 
 #: Jezyk raportu (tytul + naglowki tabel). Tresc sekcji (WNIOSEK, PRAKTYCZNE WNIOSKI, nazwy sekcji) jest juz po
@@ -31,7 +31,7 @@ _TITLES: dict[str, dict[str, str]] = {
 #: TYLKO wyswietlana etykiete, nie klucz wyszukiwania w wierszu (`row.get(col)`).
 _HEADERS_PL: dict[str, str] = {
     # e-commerce
-    "week": "tydzień", "week_start": "początek", "days": "dni", "orders": "zamówienia",
+    "week": "tydzień", "week_start": "początek", "days": "dni", "coverage": "pokrycie", "orders": "zamówienia",
     "revenue": "przychód", "profit": "zysk", "margin_pct": "marża", "aov": "śr. wartość",
     "category": "kategoria", "revenue_share_pct": "udział %", "product": "produkt", "units": "sztuki",
     "order_id": "nr zam.", "date": "data", "cost": "koszt", "discount": "rabat",
@@ -98,6 +98,9 @@ class ReportGenerator:
             "narrative_source": narrative_source,
             "metrics": sanitize_floats(metrics.model_dump() if hasattr(metrics, "model_dump") else metrics),
         }
+        if isinstance(metrics, EcommerceMetrics):
+            # powody wstrzymania wnioskow: te same teksty co w Markdown/HTML, niezaleznie od zrodla streszczenia
+            payload["basis_notes"] = basis_notes(metrics)
         # allow_nan=False: gdyby NaN/inf przeszedl sanityzacje, zapis zawiedzie glosno zamiast wyprodukowac niepoprawny JSON
         json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str, allow_nan=False),
                              encoding="utf-8")
@@ -228,6 +231,33 @@ def render_cs2_markdown(payload: dict[str, Any], m: CS2Metrics, language: str = 
     return s
 
 
+_COST_ORIGIN_LABELS = (("rows_cost_source", "z pliku"), ("rows_cost_explicit_zero", "jawne zero"),
+                       ("rows_cost_derived_from_profit", "odzyskany z zysku"), ("rows_cost_missing", "brak kosztu"))
+
+
+def _basis_section(m: EcommerceMetrics) -> str:
+    """Sekcja "Podstawa wniosków": które kwoty wchodzą do wyniku i czego raport nie wnioskuje (czytelne w 60 s)."""
+    s = "## Podstawa wniosków\n\n"
+    s += (f"- Przychód w wyniku {_pln(m.revenue_total)}: zrealizowane {_pln(m.revenue_completed)}, "
+          f"w tym oczekujące {_pln(m.revenue_pending)} ({m.orders_pending} zam.). "
+          f"Zwroty i anulowane są poza wynikiem.\n")
+    if m.orders_unknown_status:
+        s += (f"- Nierozpoznany status: {m.orders_unknown_status} wierszy, {_pln(m.revenue_unknown_status)} "
+              "— poza wynikiem.\n")
+    s += "- Koszt w wierszach wyniku: " + ", ".join(
+        f"{label} {getattr(m, field)}" for field, label in _COST_ORIGIN_LABELS) + ".\n"
+    if m.rows_duplicate_id:
+        s += (f"- Powtórzone numery zamówień: {m.rows_duplicate_id} wierszy odrzuconych, "
+              f"{_pln(m.revenue_duplicate_rows_dropped)} poza wynikiem.\n")
+    if m.export_range == "declared":
+        s += f"- Zakres eksportu: {m.period_from or '…'} – {m.period_to or '…'}.\n"
+    else:
+        s += "- Zakres eksportu: nie podano.\n"
+    for note in basis_notes(m):
+        s += f"- **{md_text(note)}**\n"
+    return s + "\n"
+
+
 def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, language: str = DEFAULT_LANGUAGE) -> str:
     if m.margin_pct is None:
         verdict = "MARŻA NIEOKREŚLONA"
@@ -236,13 +266,15 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
     s = _header(payload, report_title("ecommerce_demo", language))
     s += f"## WNIOSEK\n\n**{verdict}** — marża **{pct(m.margin_pct, 2)}**, przychód **{_pln(m.revenue_total)}**, "
     s += f"zysk **{_pln(m.profit_total)}**, {m.loss_orders_count} zamówień stratnych (łącznie {_pln(m.loss_orders_total)}).\n\n"
+    s += _basis_section(m)
     if m.wow:
         w = m.wow
         s += (f"**Tydzień {w['week']} vs {w['prev_week']}:** przychód {_delta(w['revenue_delta_pct'])} "
               f"({_pln(w['revenue'])} vs {_pln(w['revenue_prev'])}), zysk {_delta(w['profit_delta_pct'])}, "
               f"marża {_delta(w['margin_delta_pp'], ' pp')} ({pct(w['margin_pct'])} vs {pct(w['margin_prev'])}), "
               f"zamówienia {w['orders']} vs {w['orders_prev']}"
-              + (" — ⚠ ostatni tydzień niepełny" if w.get("partial_week") else "") + ".\n\n")
+              + (" — ⚠ ostatni tydzień niepełny" if w.get("partial_week") else "")
+              + (" — ⚠ bez podstawy do wniosków (patrz „Podstawa wniosków”)" if m.wow_basis != "ok" else "") + ".\n\n")
     if payload.get("narrative"):
         s += f"> {md_text(payload['narrative'])}\n>\n> _{source_label(payload.get('narrative_source'))}_\n\n"
     s += "## Metryki zbiorcze\n\n"
@@ -250,6 +282,8 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         {"metryka": "Zamówienia (wszystkie)", "wartość": m.orders_total},
         {"metryka": "Completed / refunded / cancelled", "wartość": f"{m.orders_completed} / {m.orders_refunded} / {m.orders_cancelled}"},
         {"metryka": "Przychód", "wartość": _pln(m.revenue_total)},
+        {"metryka": "w tym zrealizowane", "wartość": _pln(m.revenue_completed)},
+        {"metryka": "w tym oczekujące", "wartość": _pln(m.revenue_pending)},
         {"metryka": "Koszt", "wartość": _pln(m.cost_total)},
         {"metryka": "Zysk", "wartość": _pln(m.profit_total)},
         {"metryka": "Marża", "wartość": pct(m.margin_pct, 2)},
@@ -257,7 +291,7 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         {"metryka": "Średni rabat", "wartość": pct(m.avg_discount_pct, 2)},
     ], ["metryka", "wartość"])
     if m.weekly:
-        weekly_cols = ["week", "week_start", "days", "orders", "revenue", "profit", "margin_pct", "aov"]
+        weekly_cols = ["week", "week_start", "days", "coverage", "orders", "revenue", "profit", "margin_pct", "aov"]
         s += "\n## Tydzień do tygodnia\n\n" + _table(
             m.weekly, weekly_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1},
             headers=_headers_for(weekly_cols, language))
@@ -281,7 +315,7 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         m.anomalies, anomaly_cols, {**_MONEY_COLS, "discount_pct": _fmt_pct1},
         headers=_headers_for(anomaly_cols, language))
     s += "\n## PRAKTYCZNE WNIOSKI\n\n"
-    if m.wow:
+    if m.wow and m.wow_basis == "ok":
         w = m.wow
         if w["revenue_delta_pct"] is not None and w["revenue_delta_pct"] <= -15 and not w.get("partial_week"):
             s += (f"- Przychód spadł o {pct(abs(w['revenue_delta_pct']))} tydzień do tygodnia ({_pln(w['revenue_prev'])} → {_pln(w['revenue'])}) — "
@@ -290,10 +324,13 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
             s += f"- Marża spadła o {pp(abs(w['margin_delta_pp'])).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — przejrzyj rabaty i koszty zakupu z ostatniego tygodnia.\n"
         elif w["margin_delta_pp"] >= 3:
             s += f"- Marża wzrosła o {pp(w['margin_delta_pp']).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — utrzymaj politykę rabatową z tego tygodnia.\n"
-    if m.loss_orders_count:
-        worst = m.loss_orders[0]
+    if m.loss_orders_count and m.discount_advice_basis == "ok":
+        worst = next((r for r in m.loss_orders if (r.get("discount") or 0) > 0.20), m.loss_orders[0])
         s += f"- Zablokuj rabaty > 20% na **{md_text(worst['product'])}** — każde takie zamówienie kończy się stratą.\n"
+    if m.loss_orders_count and m.discount_advice_basis not in {"duplicate_ids", "cost_missing"}:
         s += f"- Ustaw twardy floor marży 5% w koszyku; {m.loss_orders_count} zamówień by go nie przeszło.\n"
+    for note in basis_notes(m):
+        s += f"- {md_text(note)}\n"
     if m.top_categories:
         top = m.top_categories[0]
         s += f"- **{md_text(top['category'])}** = {pct(top['revenue_share_pct'])} przychodu — koncentracja ryzyka, dywersyfikuj ofertę lub zabezpiecz dostawcę.\n"

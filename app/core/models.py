@@ -208,8 +208,15 @@ class EcommerceOrder(BaseModel):
     cost: float
     profit: float
     discount: float = Field(ge=0, le=1, description="udział rabatu 0-1")
-    status: Literal["completed", "refunded", "cancelled", "pending"]
+    # "unknown" = status w pliku, ktorego mapper nie rozpoznal (albo pusta komorka): poza wynikiem, pokazany obok
+    status: Literal["completed", "refunded", "cancelled", "pending", "unknown"]
     quantity: int = Field(default=1, ge=1)
+    # Pochodzenie kwot per wiersz (mapper pliku klienta). Domyslne wartosci = zrodla bez mappera (fixture, Apify).
+    cost_origin: Literal["source", "explicit_zero", "derived_from_profit", "missing"] = "source"
+    profit_origin: Literal["source", "derived", "missing"] = "source"
+    # Wiersze z tym samym order_id odrzucone przez mapper (zostaje pierwszy) i ich laczny przychod.
+    duplicate_rows_dropped: int = Field(default=0, ge=0)
+    duplicate_revenue_dropped: float = 0.0
 
     @field_validator("status", mode="before")
     @classmethod
@@ -236,6 +243,29 @@ class EcommerceMetrics(BaseModel):
     anomalies: list[dict[str, Any]]
     weekly: list[dict[str, Any]] = []          # per tydzień ISO: orders, revenue, profit, margin_pct, aov
     wow: dict[str, Any] | None = None          # ostatni tydzień vs poprzedni (delty); None gdy < 2 tygodni
+    # --- wiarygodnosc wyniku (pola dodane; znaczenie pol powyzej bez zmian) ---
+    # revenue_total = revenue_completed + revenue_pending; statusy nierozpoznane sa poza wynikiem.
+    revenue_completed: float = 0.0
+    revenue_pending: float = 0.0
+    orders_pending: int = 0
+    orders_unknown_status: int = 0
+    revenue_unknown_status: float = 0.0
+    # pochodzenie kosztu w wierszach wyniku (completed + pending)
+    rows_cost_source: int = 0
+    rows_cost_explicit_zero: int = 0
+    rows_cost_derived_from_profit: int = 0
+    rows_cost_missing: int = 0
+    rows_profit_from_source: int = 0
+    # powtorzone order_id: odrzucone wiersze i ich przychod (pozycja zamowienia czy dubel — nieustalone)
+    rows_duplicate_id: int = 0
+    revenue_duplicate_rows_dropped: float = 0.0
+    # zakres eksportu: "declared" gdy run ma period_from/period_to, inaczej "unknown"
+    export_range: Literal["declared", "unknown"] = "unknown"
+    period_from: str | None = None
+    period_to: str | None = None
+    # podstawa wnioskow: "ok" albo kod powodu wstrzymania
+    wow_basis: str = "no_comparison"
+    discount_advice_basis: str = "no_loss_orders"
 
 
 # ---------------------------------------------------------------------------

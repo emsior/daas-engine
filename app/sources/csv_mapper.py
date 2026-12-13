@@ -108,7 +108,9 @@ def _split_accounting(s: str) -> tuple[str, str] | None:
 
 
 def _norm(s: str) -> str:
-    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode()
+    # "ł" nie rozkłada się w NFKD i ginął przy kodowaniu do ASCII ("Wysłane" -> "wysane", "Nieopłacone" -> "nieopacone")
+    s = str(s).replace("ł", "l").replace("Ł", "L")
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
     return _NORM_RE.sub("", s.lower())
 
 
@@ -255,6 +257,17 @@ def normalize_status_series(col: pd.Series) -> pd.Series:
     filled = col.fillna("completed")
     lookup = {v: STATUS_MAP.get(_norm(v), "completed") for v in pd.unique(filled)}
     return filled.map(lookup).astype(object)
+
+
+def status_recognized_series(col: pd.Series) -> pd.Series:
+    """True tam, gdzie surowy status jest w `STATUS_MAP`; pusta komorka i nieznany napis -> False.
+
+    `normalize_status_series` zostaje bez zmian (nieznane -> "completed"); `map_dataframe` uzywa tej maski,
+    zeby nierozpoznanego statusu NIE liczyc jako zrealizowanego (status "unknown", poza wynikiem).
+    """
+    values = col.where(col.notna(), None)
+    lookup = {v: v is not None and _norm(str(v)) in STATUS_MAP for v in pd.unique(values)}
+    return pd.Series([lookup[v] for v in values], index=col.index, dtype=bool)
 
 
 #: Formaty dat probowane jawnie, w kolejnosci czestosci w eksportach klientow.
@@ -426,6 +439,22 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     out["product"] = out["product"].fillna("Produkt").astype(str).str.strip()
     out["category"] = out["category"].fillna("Inne").astype(str).str.strip().replace("", "Inne")
 
+    # Pochodzenie kosztu i zysku PER WIERSZ: brak danych != jawne zero != koszt odzyskany z zysku zrodlowego.
+    # Liczby w brakujacych komorkach zostaja jak dotychczas (koszt 0, zysk = przychod - koszt), ale wiersz niesie
+    # znacznik, wiec raport nie udaje, ze taki zysk jest zweryfikowany.
+    none = pd.Series(False, index=out.index)
+    cost_given = out["cost"].notna() if "cost" in out.columns else none
+    profit_given = out["profit"].notna() if "profit" in out.columns else none
+    recovered = ~cost_given & profit_given
+    out["cost_origin"] = "missing"
+    out.loc[cost_given, "cost_origin"] = "source"
+    if "cost" in out.columns:
+        out.loc[cost_given & out["cost"].eq(0), "cost_origin"] = "explicit_zero"
+    out.loc[recovered, "cost_origin"] = "derived_from_profit"
+    out["profit_origin"] = "missing"
+    out.loc[profit_given, "profit_origin"] = "source"
+    out.loc[~profit_given & cost_given, "profit_origin"] = "derived"
+
     if "cost" not in out.columns:
         if "profit" in out.columns:
             out["cost"] = out["revenue"] - out["profit"]
@@ -434,12 +463,21 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
             out["cost"] = 0.0
             report.generated.append("cost (=0, brak danych o koszcie)")
             report.warnings.append("Brak kolumny kosztu — marża = 100%, traktuj zysk jako przychód.")
+    elif recovered.any():
+        # pusta komorka kosztu przy podanym zysku: koszt odzyskany z zysku zrodlowego (dawniej 0)
+        out.loc[recovered, "cost"] = out.loc[recovered, "revenue"] - out.loc[recovered, "profit"]
     out["cost"] = out["cost"].fillna(0.0)
 
     if "profit" not in out.columns:
         out["profit"] = out["revenue"] - out["cost"]
         report.generated.append("profit (= revenue - cost)")
     out["profit"] = out["profit"].fillna(out["revenue"] - out["cost"])
+    if "cost" in mapping:
+        no_cost = int(out["cost_origin"].eq("missing").sum())
+        if no_cost:
+            report.warnings.append(
+                f"{no_cost} wierszy bez kosztu i zysku — koszt przyjęto jako 0; zysk tych wierszy "
+                "nie jest zweryfikowany, porady o rabatach są wstrzymane.")
 
     if "discount" not in out.columns:
         out["discount"] = 0.0
@@ -451,7 +489,16 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     if "status" not in out.columns:
         out["status"] = "completed"
         report.generated.append("status (=completed)")
-    out["status"] = normalize_status_series(out["status"])
+        out["status"] = normalize_status_series(out["status"])
+    else:
+        recognized = status_recognized_series(out["status"])
+        out["status"] = normalize_status_series(out["status"])
+        unknown = int((~recognized).sum())
+        if unknown:
+            # nierozpoznany (albo pusty) status NIE jest zrealizowanym: poza wynikiem, liczony osobno
+            out.loc[~recognized, "status"] = "unknown"
+            report.warnings.append(
+                f"{unknown} wierszy z nierozpoznanym statusem — poza wynikiem, pokazane osobno.")
 
     # --- daty ---
     parsed_dates, date_info = parse_dates_ex(out["date"])
@@ -478,15 +525,25 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     if neg_rev:
         report.warnings.append(f"{neg_rev} wierszy z ujemnym przychodem (korekty/zwroty) — uwzględnione")
 
-    dup = int(out["order_id"].duplicated().sum())
+    dup_mask = out["order_id"].duplicated()
+    dup = int(dup_mask.sum())
+    out["duplicate_rows_dropped"] = 0
+    out["duplicate_revenue_dropped"] = 0.0
     if dup:
         report.warnings.append(f"{dup} zduplikowanych order_id — zachowano pierwsze wystąpienie.")
-        out = out.drop_duplicates("order_id", keep="first")
+        # Pozycja zamowienia czy dubel — nieustalone. Pierwszy wiersz niesie liczbe i przychod odrzuconych,
+        # zeby transformacja mogla to pokazac i wstrzymac wnioski.
+        dropped = out[dup_mask].groupby("order_id")["revenue"].agg(["size", "sum"])
+        kept_ids = out.loc[~dup_mask, "order_id"]
+        out.loc[~dup_mask, "duplicate_rows_dropped"] = kept_ids.map(dropped["size"]).fillna(0).astype(int)
+        out.loc[~dup_mask, "duplicate_revenue_dropped"] = kept_ids.map(dropped["sum"]).fillna(0.0)
+        out = out[~dup_mask]
 
     report.rows_out = int(len(out))
     core = ["order_id", "date", "product", "revenue", "cost", "status"]
     report.confidence = round(sum(1 for c in core if c in mapping) / len(core), 2)
-    cols = ["order_id", "date", "product", "category", "quantity", "revenue", "cost", "profit", "discount", "status"]
+    cols = ["order_id", "date", "product", "category", "quantity", "revenue", "cost", "profit", "discount", "status",
+            "cost_origin", "profit_origin", "duplicate_rows_dropped", "duplicate_revenue_dropped"]
     return out[cols].reset_index(drop=True), report
 
 
