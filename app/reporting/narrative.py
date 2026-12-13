@@ -31,7 +31,9 @@ SYSTEM_PROMPT = (
     "Napisz streszczenie wykonawcze po polsku: 3-5 zdań, rzeczowo, bez marketingu, bez nagłówków. "
     "ZASADA BEZWZGLĘDNA: każda liczba w tekście musi pochodzić wprost z JSON — nie licz nic sam, "
     "nie zaokrąglaj inaczej niż w danych, nie wymyślaj wartości. Jeśli czegoś nie ma w JSON, nie wspominaj o tym. "
-    "Zakończ jednym zdaniem z najważniejszą rekomendacją."
+    "Zakończ jednym zdaniem z najważniejszą rekomendacją. "
+    "Jeśli pole wow_basis albo discount_advice_basis ma wartość inną niż \"ok\", nie formułuj odpowiednio "
+    "wniosków tydzień do tygodnia ani porad o rabatach — napisz, że brak do nich podstawy."
 )
 
 
@@ -40,6 +42,33 @@ LLM_ANNOTATION = "streszczenie wygenerowane przez model"
 
 #: Klucze, ktore nigdy nie opuszczaja serwera w payloadzie do LLM (identyfikatory i dane osobowe/handlowe).
 _NEVER_SEND = frozenset({"order_id", "product", "client_name", "host", "package_sha256"})
+
+
+def basis_notes(m: EcommerceMetrics) -> list[str]:
+    """Powody wstrzymania wnioskow (PL), te same w JSON, Markdown, HTML i streszczeniu szablonowym.
+
+    Pusta lista = raport ma podstawe do porad i porownan, ktore pokazuje."""
+    notes: list[str] = []
+    dup = (f"powtórzone numery zamówień ({m.rows_duplicate_id} wierszy, {pln(m.revenue_duplicate_rows_dropped)} "
+           "poza wynikiem) — nie wiadomo, czy to pozycje zamówienia, czy duble")
+    discount = {
+        "duplicate_ids": dup,
+        "cost_missing": f"{m.rows_cost_missing} wierszy wyniku bez kosztu (brak kosztu przyjęto jako 0, zysk niezweryfikowany)",
+        "loss_without_deep_discount": "zamówienia stratne nie mają rabatu powyżej 20%",
+    }.get(m.discount_advice_basis)
+    if discount:
+        notes.append(f"Brak podstawy do porady o rabatach: {discount}.")
+    wow = {
+        "duplicate_ids": dup,
+        "export_range_unknown": "zakres eksportu nie został podany, więc skrajne tygodnie mogą być niepełne",
+        "partial_week": "porównywane tygodnie nie są w całości objęte zakresem eksportu",
+    }.get(m.wow_basis)
+    if wow:
+        notes.append(f"Brak podstawy do wniosków i alertów tydzień do tygodnia: {wow}.")
+    if m.orders_unknown_status:
+        notes.append(f"{m.orders_unknown_status} wierszy z nierozpoznanym statusem "
+                     f"({pln(m.revenue_unknown_status)}) jest poza wynikiem.")
+    return notes
 
 
 def source_label(source: str | None) -> str:
@@ -132,6 +161,7 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
             return "Brak zamówień w analizowanym pliku — streszczenie niedostępne."
         s = (f"Raport{who} obejmuje {m.orders_total} zamówień ({m.orders_completed} zrealizowanych, "
              f"{m.orders_refunded} zwrotów, {m.orders_cancelled} anulowanych). Przychód wyniósł {_pln(m.revenue_total)} "
+             f"(w tym oczekujące {_pln(m.revenue_pending)}) "
              f"przy koszcie {_pln(m.cost_total)}, co daje zysk {_pln(m.profit_total)} i marżę {pct(m.margin_pct, 2)}. "
              f"Średnia wartość zamówienia to {'n/d' if m.avg_order_value is None else _pln(m.avg_order_value)}, średni rabat {pct(m.avg_discount_pct, 2)}.")
         if m.loss_orders_count:
@@ -148,9 +178,15 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
             top = m.top_categories[0]
             s += (f" Największą kategorią jest {top['category']} ({pct(top['revenue_share_pct'])} przychodu, "
                   f"marża {pct(top['margin_pct'])}).")
-        rec = ("ograniczyć rabaty na produktach, które generują straty" if m.loss_orders_count
-               else "utrzymać politykę cenową i monitorować marżę tydzień do tygodnia")
+        if m.discount_advice_basis == "ok":
+            rec = "ograniczyć rabaty na produktach, które generują straty"
+        elif m.loss_orders_count:
+            rec = "uzupełnić dane wskazane niżej przed decyzją o rabatach"
+        else:
+            rec = "utrzymać politykę cenową i monitorować marżę tydzień do tygodnia"
         s += f" Rekomendacja: {rec}."
+        for note in basis_notes(m):
+            s += f" {note}"
         return s
 
     if isinstance(metrics, UkscMetrics):

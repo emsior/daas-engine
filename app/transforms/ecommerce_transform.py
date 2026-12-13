@@ -1,6 +1,7 @@
 """Agregacje analityczne E-Commerce: przychód, marża, anomalie stratne, top kategorie."""
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
 import pandas as pd
@@ -9,7 +10,13 @@ from app.core.models import EcommerceMetrics
 from app.reporting.fmt import pct, pln, sanitize_floats
 
 # Statusy liczone do przychodu/zysku (refund/cancel wykluczone z P&L, ale raportowane).
+# "unknown" (status nierozpoznany przez mapper) tez jest poza wynikiem i jest pokazany osobno.
 REVENUE_STATUSES = {"completed", "pending"}
+
+#: Rabat, od ktorego raport doradza blokade (tresc porady: "Zablokuj rabaty > 20%").
+DEEP_DISCOUNT = 0.20
+
+Period = tuple[date | None, date | None]
 
 
 def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -56,9 +63,26 @@ def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
     return out
 
 
-def weekly_breakdown(pnl: pd.DataFrame) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+def week_coverage(week_start: date, period: Period | None) -> str:
+    """Pokrycie tygodnia ISO przez zadeklarowany zakres eksportu.
+
+    "full" = caly tydzien (pon–nd) w zakresie, "partial" = zakres ucina tydzien, "unknown" = brak zakresu
+    albo otwarta granica od strony tygodnia (wtedy nie wiadomo, czy eksport obejmuje caly tydzien)."""
+    if not period:
+        return "unknown"
+    start, end = period
+    week_end = week_start + timedelta(days=6)
+    if (start is not None and week_start < start) or (end is not None and week_end > end):
+        return "partial"
+    if start is None or end is None:
+        return "unknown"
+    return "full"
+
+
+def weekly_breakdown(pnl: pd.DataFrame, period: Period | None = None) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Agregacja per tydzień ISO (pon–nd) + delta ostatni vs poprzedni tydzień.
-    Zwraca ([], None) gdy brak dat. `wow` = None, gdy w danych jest mniej niż 2 tygodnie."""
+    Zwraca ([], None) gdy brak dat. `wow` = None, gdy w danych jest mniej niż 2 tygodnie.
+    Kazdy tydzien dostaje `coverage` (patrz `week_coverage`); pozostale pola bez zmian."""
     if pnl.empty or "date" not in pnl.columns:
         return [], None
     d = pd.to_datetime(pnl["date"], errors="coerce")
@@ -74,6 +98,7 @@ def weekly_breakdown(pnl: pd.DataFrame) -> tuple[list[dict[str, Any]], dict[str,
              .reset_index().sort_values("week"))
     agg["margin_pct"] = (100 * agg["profit"] / agg["revenue"].where(agg["revenue"] != 0)).fillna(0.0).round(1)
     agg["aov"] = (agg["revenue"] / agg["orders"]).round(2)
+    agg["coverage"] = [week_coverage(ws, period) for ws in agg["week_start"]]
     agg["week_start"] = agg["week_start"].astype(str)
     agg = agg.round(2)
     weekly = agg.to_dict(orient="records")
@@ -96,17 +121,59 @@ def weekly_breakdown(pnl: pd.DataFrame) -> tuple[list[dict[str, Any]], dict[str,
     return weekly, wow
 
 
-def transform_ecommerce(records: list[dict[str, Any]]) -> EcommerceMetrics:
+def _wow_basis(weekly: list[dict[str, Any]], wow: dict[str, Any] | None, declared: bool, duplicates: int) -> str:
+    """Czy porownanie tydzien-do-tygodnia ma podstawe: "ok" albo kod powodu."""
+    if not wow:
+        return "no_comparison"
+    if duplicates:
+        return "duplicate_ids"
+    if not declared:
+        return "export_range_unknown"
+    if any(w.get("coverage") != "full" for w in weekly[-2:]):
+        return "partial_week"
+    return "ok"
+
+
+def _discount_advice_basis(loss: pd.DataFrame, pnl: pd.DataFrame, duplicates: int) -> str:
+    """Czy porada o rabatach ma podstawe: "ok" albo kod powodu."""
+    if loss.empty:
+        return "no_loss_orders"
+    if duplicates:
+        return "duplicate_ids"
+    if pnl["cost_origin"].eq("missing").any():
+        return "cost_missing"
+    if not (loss["discount"] > DEEP_DISCOUNT).any():
+        return "loss_without_deep_discount"
+    return "ok"
+
+
+def transform_ecommerce(records: list[dict[str, Any]], period: Period | None = None) -> EcommerceMetrics:
+    """`period` = zadeklarowany zakres eksportu (period_from, period_to) runu; None = zakres nieustalony."""
+    declared = bool(period) and period != (None, None)
+    period = period if declared else None
+    period_fields = {
+        "export_range": "declared" if declared else "unknown",
+        "period_from": period[0].isoformat() if declared and period[0] else None,
+        "period_to": period[1].isoformat() if declared and period[1] else None,
+    }
     df = pd.DataFrame(records)
     if df.empty:
         return EcommerceMetrics(
             orders_total=0, orders_completed=0, orders_refunded=0, orders_cancelled=0,
             revenue_total=0.0, cost_total=0.0, profit_total=0.0, margin_pct=None, avg_order_value=None,
             avg_discount_pct=0.0, loss_orders=[], loss_orders_count=0, loss_orders_total=0.0,
-            top_categories=[], top_products=[], anomalies=[], weekly=[], wow=None,
+            top_categories=[], top_products=[], anomalies=[], weekly=[], wow=None, **period_fields,
         )
+    # rekordy spoza mappera (fixture, Apify) nie maja znacznikow pochodzenia -> wartosci domyslne modelu
+    for col, default in (("cost_origin", "source"), ("profit_origin", "source"),
+                         ("duplicate_rows_dropped", 0), ("duplicate_revenue_dropped", 0.0)):
+        if col not in df.columns:
+            df[col] = default
+        df[col] = df[col].fillna(default)
     df["status"] = df["status"].str.lower()
     pnl = df[df["status"].isin(REVENUE_STATUSES)].copy()
+    unknown = df[df["status"] == "unknown"]
+    duplicates = int(df["duplicate_rows_dropped"].sum())
 
     revenue = float(pnl["revenue"].sum())
     cost = float(pnl["cost"].sum())
@@ -137,7 +204,8 @@ def transform_ecommerce(records: list[dict[str, Any]]) -> EcommerceMetrics:
         .round(2)
     )
 
-    weekly, wow = weekly_breakdown(pnl)
+    weekly, wow = weekly_breakdown(pnl, period)
+    cost_origin = pnl["cost_origin"].value_counts()
 
     return EcommerceMetrics(
         orders_total=int(len(df)),
@@ -159,4 +227,19 @@ def transform_ecommerce(records: list[dict[str, Any]]) -> EcommerceMetrics:
         anomalies=sanitize_floats(detect_anomalies(pnl)),
         weekly=sanitize_floats(weekly),
         wow=sanitize_floats(wow),
+        revenue_completed=round(float(pnl.loc[pnl["status"] == "completed", "revenue"].sum()), 2),
+        revenue_pending=round(float(pnl.loc[pnl["status"] == "pending", "revenue"].sum()), 2),
+        orders_pending=int((df["status"] == "pending").sum()),
+        orders_unknown_status=int(len(unknown)),
+        revenue_unknown_status=round(float(unknown["revenue"].sum()), 2),
+        rows_cost_source=int(cost_origin.get("source", 0)),
+        rows_cost_explicit_zero=int(cost_origin.get("explicit_zero", 0)),
+        rows_cost_derived_from_profit=int(cost_origin.get("derived_from_profit", 0)),
+        rows_cost_missing=int(cost_origin.get("missing", 0)),
+        rows_profit_from_source=int(pnl["profit_origin"].eq("source").sum()),
+        rows_duplicate_id=duplicates,
+        revenue_duplicate_rows_dropped=round(float(df["duplicate_revenue_dropped"].sum()), 2),
+        wow_basis=_wow_basis(weekly, wow, declared, duplicates),
+        discount_advice_basis=_discount_advice_basis(loss, pnl, duplicates),
+        **period_fields,
     )
