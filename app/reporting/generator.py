@@ -277,8 +277,13 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
     elif m.orders_unknown_status:
         # wiersze z nierozpoznanym statusem sa poza wynikiem: marza wyniku nie jest pelnym obrazem
         verdict = "MARŻA NIEZWERYFIKOWANA"
+    elif m.orders_pending:
+        # oczekujace sa w wyniku, ale nie sa zrealizowane: moga przykryc strate na zrealizowanych
+        verdict = "MARŻA WSTĘPNA (W TYM OCZEKUJĄCE)"
     else:
         verdict = "MARŻA ZDROWA" if m.margin_pct >= 25 else "MARŻA POD PRESJĄ" if m.margin_pct >= 10 else "MARŻA KRYTYCZNA"
+    if m.orders_unreported:  # brak kolumny statusu: wynik tylko warunkowy
+        verdict = f"WYNIK WARUNKOWY (brak potwierdzenia realizacji) — {verdict}"
     s = _header(payload, report_title("ecommerce_demo", language))
     s += f"## WNIOSEK\n\n**{verdict}** — marża **{pct(m.margin_pct, 2)}**, przychód **{_pln(m.revenue_total)}**, "
     s += (f"zysk **{_money_nd(m.profit_total)}**, {m.loss_orders_count} zamówień stratnych z ustalonym kosztem "

@@ -573,3 +573,22 @@ def test_polish_l_in_status_is_recognized(tmp_path):
     ])
     assert [r["status"] for r in records] == ["completed", "pending"]
     assert not any("nierozpoznanym statusem" in w for w in rep.warnings)
+
+
+# ---------------------------------------------------------------------------
+# Werdykt: oczekujace nie moga przykryc straty (kontrprzyklad z odbioru C7, 14.12.2026)
+# ---------------------------------------------------------------------------
+def test_pending_hides_healthy_margin_until_confirmed(tmp_path):
+    loss = "Z-1;03.08.2026;Towar A;Inne;1;100,00 zł;125,00 zł;;0%;Zrealizowane"
+    big = "Z-2;04.08.2026;Towar B;Inne;1;900,00 zł;100,00 zł;;0%;{}"
+    m = transform_ecommerce(_load(tmp_path, [loss, big.format("Oczekujące")])[0])
+    md = render_ecommerce_markdown(_payload(), m)
+    assert m.margin_pct == 77.5 and "MARŻA ZDROWA" not in md and "MARŻA WSTĘPNA (W TYM OCZEKUJĄCE)" in md
+    done = transform_ecommerce(_load(tmp_path, [loss, big.format("Zrealizowane")])[0])
+    assert "**MARŻA ZDROWA**" in render_ecommerce_markdown(_payload(), done)
+
+
+def test_file_without_status_column_is_conditional(tmp_path):
+    header = "Nr zamówienia;Data sprzedaży;Wartość brutto;Koszt zakupu"
+    m = transform_ecommerce(_load(tmp_path, ["S-1;03.08.2026;100,00 zł;50,00 zł"], header=header)[0])
+    assert "**WYNIK WARUNKOWY (brak potwierdzenia realizacji) — MARŻA ZDROWA**" in render_ecommerce_markdown(_payload(), m)
