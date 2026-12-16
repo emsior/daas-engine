@@ -59,7 +59,9 @@ def test_map_minimal_csv_fills_defaults():
     out, rep = map_dataframe(df)
     assert rep.rows_out == 2                      # wiersz z nieczytelną datą odpada
     assert list(out["order_id"]) == ["ROW-00001", "ROW-00002"]
-    assert out["cost"].tolist() == [0.0, 0.0] and out["profit"].tolist() == [100.0, 250.5]
+    # brak kosztu i zysku w pliku = puste wartosci (NULL w DuckDB), nie koszt 0 i zysk = przychod
+    assert out["cost"].isna().all() and out["profit"].isna().all()
+    assert list(out["cost_origin"]) == ["missing", "missing"]
     assert any("koszt" in w.lower() for w in rep.warnings)
     assert rep.confidence < 1.0
 
@@ -148,6 +150,20 @@ def test_runner_with_client_file_is_live(runner):  # noqa: F811
     assert Path(res.report_json_path).exists()
     stored = runner.db.get_run(res.run_id)
     assert stored["client_name"] == "ACME" and stored["report_html_path"] == res.report_html_path
+
+
+def test_runner_rejects_repeated_order_id_with_readable_error(runner):  # noqa: F811
+    """Powtorzony numer zamowienia: run FAILED przed zapisem, komunikat czytelny i bez identyfikatora."""
+    uploads = runner.settings.reports_path.parent / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    dest = uploads / "test_duplicate_ids.csv"
+    dest.write_text("Nr zamówienia;Data sprzedaży;Wartość brutto;Koszt zakupu;Status zamówienia\n"
+                    "ZAM-777;03.08.2026;65,00 zł;30,00 zł;Zrealizowane\n"
+                    "ZAM-777;03.08.2026;35,00 zł;20,00 zł;Zrealizowane\n", encoding="utf-8")
+    res = runner.run(RunRequest(pipeline="ecommerce_demo", source_path=str(dest)))
+    assert res.run_status == RunStatus.FAILED
+    assert "powtórzony numer zamówienia" in (res.error or "") and "ZAM-777" not in (res.error or "")
+    assert res.records_processed == 0
 
 
 def test_runner_missing_source_path_fails_cleanly(runner):  # noqa: F811

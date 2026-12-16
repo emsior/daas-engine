@@ -1,22 +1,24 @@
 """Wiarygodnosc jednego raportu B2B (C5).
 
-Obca osoba ma w 60 s rozpoznac, ktore kwoty wchodza do wyniku i kiedy raport nie ma podstawy do porady
-o rabatach. Testy ida przez realna sciezke: CSV klienta -> `read_client_csv` -> `map_dataframe` ->
+Obca osoba ma w 60 s rozpoznac, ktore kwoty wchodza do wyniku, kiedy zysk i marza sa nieokreslone i kiedy
+porownanie tygodni nie ma podstawy. Raport nie formuluje porad o rabatach (C6: odbior Codexa #49). Testy ida przez realna sciezke: CSV klienta -> `read_client_csv` -> `map_dataframe` ->
 walidacja `EcommerceOrder` (jak `EcommerceSource._load_client_file`) -> `transform_ecommerce` -> raport.
 Dane wylacznie syntetyczne.
 """
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+import shutil
+import subprocess
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from app.core.models import DataStatus, EcommerceOrder
 from app.reporting.generator import ReportGenerator, render_ecommerce_markdown
-from app.reporting.narrative import build_narrative, template_narrative
-from app.sources.csv_mapper import map_dataframe, read_client_csv
+from app.reporting.narrative import template_narrative
+from app.sources.csv_mapper import AmbiguousImportError, map_dataframe, read_client_csv
 from app.transforms.ecommerce_transform import transform_ecommerce
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,10 +37,10 @@ def _load(tmp_path: Path, rows: list[str], header: str = HEADER):
     return records, rep
 
 
-def _fixture_metrics(period=None):
+def _fixture_metrics(period=None, export=None):
     mapped, _ = map_dataframe(read_client_csv(str(PL_FIXTURE)))
     records = [EcommerceOrder.model_validate(r).model_dump() for r in mapped.to_dict(orient="records")]
-    return transform_ecommerce(records, period=period)
+    return transform_ecommerce(records, period=period, export_coverage=export)
 
 
 def _payload() -> dict:
@@ -108,142 +110,459 @@ def test_unrecognized_status_is_not_counted_as_completed(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Powtorzone order_id
+# C6 / pkt 1: brak kosztu i zysku = NULL, zysk i marza n/d na kazdym poziomie
 # ---------------------------------------------------------------------------
-def test_repeated_order_id_is_counted_and_withholds_discount_advice(tmp_path):
-    records, rep = _load(tmp_path, [
-        "Z-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;40%;Zrealizowane",
-        "Z-1;03.08.2026;Półka;Meble;1;80,00 zł;50,00 zł;;0%;Zrealizowane",
-        "Z-2;04.08.2026;Lampa;Inne;1;100,00 zł;50,00 zł;;0%;Zrealizowane",
-    ])
-    assert len(records) == 2                                   # dotychczasowe zachowanie: pierwsze wystapienie
-    assert any("zduplikowanych order_id" in w for w in rep.warnings)
-    m = transform_ecommerce(records)
-    assert m.rows_duplicate_id == 1
-    assert m.revenue_duplicate_rows_dropped == pytest.approx(80.0)
-    assert m.loss_orders_count == 1
-    assert m.discount_advice_basis == "duplicate_ids"
-    md = render_ecommerce_markdown(_payload(), m)
-    assert "Zablokuj rabaty" not in md
-    assert "powtórzone numery zamówień" in md
+# 3–9.08 po 100 / koszt 80 (zrealizowane), 10–14.08 po 100 bez kosztu i zysku (oczekujace).
+CODEX_C = ([f"C-{d:02d};{d:02d}.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane" for d in range(3, 10)]
+           + [f"C-{d:02d};{d:02d}.08.2026;Towar;Inne;1;100,00 zł;;;0%;Oczekujące" for d in range(10, 15)])
 
 
-# ---------------------------------------------------------------------------
-# Zakres eksportu i pokrycie tygodni
-# ---------------------------------------------------------------------------
-def test_unknown_export_range_keeps_wow_but_withholds_week_conclusions():
-    m = _fixture_metrics()
-    assert m.export_range == "unknown"
-    assert {w["coverage"] for w in m.weekly} == {"unknown"}
-    assert m.wow_basis == "export_range_unknown"
-    md = render_ecommerce_markdown(_payload(), m)
-    assert "Marża spadła" not in md and "Marża wzrosła" not in md and "Przychód spadł" not in md
-    assert "zakres eksportu nie został podany" in md
+def test_missing_cost_rows_keep_null_cost_and_profit(tmp_path):
+    records, rep = _load(tmp_path, CODEX_C)
+    missing = [r for r in records if r["status"] == "pending"]
+    assert len(missing) == 5
+    assert all(r["cost"] is None and r["profit"] is None and r["cost_origin"] == "missing" for r in missing)
+    assert any("pozostają puste" in w for w in rep.warnings)
 
 
-def test_declared_range_marks_week_coverage():
-    m = _fixture_metrics(period=(date(2026, 8, 1), date(2026, 8, 16)))
-    assert m.export_range == "declared"
-    cov = {w["week"]: w["coverage"] for w in m.weekly}
-    assert cov == {"2026-W31": "partial", "2026-W32": "full", "2026-W33": "full"}
-    assert m.wow_basis == "ok"
-
-
-def test_declared_range_ending_mid_week_withholds_wow():
-    m = _fixture_metrics(period=(date(2026, 8, 1), date(2026, 8, 14)))
-    assert {w["week"]: w["coverage"] for w in m.weekly}["2026-W33"] == "partial"
-    assert m.wow_basis == "partial_week"
-
-
-# ---------------------------------------------------------------------------
-# Scenariusz glowny: same oczekujace, pusty koszt, brak zakresu
-# ---------------------------------------------------------------------------
-PENDING_ONLY = [
-    "P-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;40%;Oczekujące",
-    "P-2;05.08.2026;Lampa;Inne;1;120,00 zł;;;0%;Oczekujące",
-    "P-3;11.08.2026;Biurko;Meble;1;900,00 zł;600,00 zł;;10%;Oczekujące",
-    "P-4;12.08.2026;Krzesło;Meble;1;450,00 zł;300,00 zł;;0%;Oczekujące",
-]
-
-
-def test_pending_only_missing_cost_unknown_range(tmp_path):
-    records, _ = _load(tmp_path, PENDING_ONLY)
-    m = transform_ecommerce(records)
-    assert m.revenue_total == pytest.approx(1770.0)
-    assert m.revenue_pending == pytest.approx(1770.0) and m.revenue_completed == 0.0
-    assert m.orders_pending == 4 and m.orders_completed == 0
-    assert m.rows_cost_missing == 1
-    assert m.loss_orders_count == 1
-    assert m.discount_advice_basis == "cost_missing"
-    assert m.wow is not None and m.wow_basis == "export_range_unknown"
+def test_missing_cost_makes_profit_and_margin_undetermined_everywhere(tmp_path):
+    records, _ = _load(tmp_path, CODEX_C)
+    m = transform_ecommerce(records, export_coverage=(date(2026, 8, 3), date(2026, 8, 16)))
+    assert m.revenue_total == pytest.approx(1200.0) and m.rows_cost_missing == 5
+    assert m.profit_total is None and m.cost_total is None and m.margin_pct is None
+    weeks = {w["week"]: w for w in m.weekly}
+    assert weeks["2026-W32"]["profit"] == pytest.approx(140.0) and weeks["2026-W32"]["margin_pct"] == 20.0
+    assert weeks["2026-W33"]["profit"] is None and weeks["2026-W33"]["margin_pct"] is None
+    assert m.wow["profit"] is None and m.wow["profit_delta_pct"] is None
+    assert m.wow["margin_pct"] is None and m.wow["margin_delta_pp"] is None
+    assert m.wow_basis == "unverified_data"                       # W33: oczekujace bez kosztu
+    assert m.top_categories[0]["profit"] is None and m.top_categories[0]["margin_pct"] is None
+    assert m.top_products[0]["profit"] is None
+    assert m.loss_orders_count == 0 and m.discount_advice_basis == "cost_missing"
 
     md = render_ecommerce_markdown(_payload(), m)
-    assert "Zablokuj rabaty" not in md and "floor marży" not in md
-    assert "Marża spadła" not in md and "Marża wzrosła" not in md
-    assert "w tym oczekujące" in md and "brak kosztu" in md
-    text, source = build_narrative("ecommerce_demo", m)
-    assert source == "TEMPLATE"
-    assert "ograniczyć rabaty" not in text and "Brak podstawy do porady o rabatach" in text
+    assert "MARŻA NIEOKREŚLONA" in md and "MARŻA ZDROWA" not in md
+    assert "| Zysk | n/d |" in md and "| Koszt | n/d |" in md
+    assert "Zysk i marża nieokreślone" in md
+    text = template_narrative("ecommerce_demo", m)
+    assert "utrzymać politykę" not in text and "nieokreślone" in text and "uzupełnić koszty" in text
 
 
-def test_pending_only_report_is_consistent_in_json_md_html(tmp_path):
-    records, _ = _load(tmp_path, PENDING_ONLY)
+def test_missing_cost_with_no_loss_rows_still_withholds_profit_in_json(tmp_path):
+    records, _ = _load(tmp_path, CODEX_C)
     m = transform_ecommerce(records)
     rep = ReportGenerator(tmp_path / "reports").write(
         "ecommerce_demo", "abcdef0123456789", DataStatus.LIVE_DATA, m, "test", len(records),
         datetime(2026, 12, 12, 10, 0))
     data = json.loads(rep.json.read_text(encoding="utf-8"))["metrics"]
-    assert data["revenue_total"] == pytest.approx(1770.0) and data["revenue_pending"] == pytest.approx(1770.0)
-    assert data["discount_advice_basis"] == "cost_missing" and data["wow_basis"] == "export_range_unknown"
+    assert data["profit_total"] is None and data["margin_pct"] is None
+    assert [w["profit"] for w in data["weekly"]][-1] is None
     for path in (rep.md, rep.html):
         body = path.read_text(encoding="utf-8")
-        assert "1 770,00" in body and "Zablokuj rabaty" not in body
-        assert "Brak podstawy do porady o rabatach" in body
+        assert "MARŻA ZDROWA" not in body and "utrzymać politykę" not in body
 
 
-def test_llm_narrative_text_is_kept_and_reason_is_shown_next_to_it(monkeypatch, tmp_path):
-    from app.reporting import narrative as nar
+def test_missing_cost_rows_are_null_in_duckdb(tmp_path):
+    pytest.importorskip("duckdb")
+    from app.storage.duckdb_client import DuckDBClient
 
-    records, _ = _load(tmp_path, PENDING_ONLY)
-    m = transform_ecommerce(records)
-    monkeypatch.setattr(nar, "_llm_narrative", lambda *a, **k: "Streszczenie modelu.")
-    rep = ReportGenerator(tmp_path / "reports", llm_api_key="sk-test-synthetic").write(
-        "ecommerce_demo", "abcdef0123456789", DataStatus.LIVE_DATA, m, "test", len(records),
-        datetime(2026, 12, 12, 10, 0))
-    assert rep.narrative_source == "LLM" and rep.narrative == "Streszczenie modelu."
-    payload = json.loads(rep.json.read_text(encoding="utf-8"))
-    assert any("Brak podstawy do porady o rabatach" in n for n in payload["basis_notes"])
-    for path in (rep.md, rep.html):
-        body = path.read_text(encoding="utf-8")
-        assert "Streszczenie modelu." in body and "Brak podstawy do porady o rabatach" in body
+    records, _ = _load(tmp_path, CODEX_C)
+    db = DuckDBClient(tmp_path / "t.duckdb")
+    db.write_ecommerce_orders("run-c", records, "LIVE_DATA")
+    stored = db.read_ecommerce_orders("run-c")
+    pend = stored[stored["status"] == "pending"]
+    assert len(pend) == 5 and pend["cost"].isna().all() and pend["profit"].isna().all()
 
 
-def test_basis_ok_keeps_discount_advice(tmp_path):
+def test_explicit_zero_and_derivable_cost_still_give_numbers(tmp_path):
     records, _ = _load(tmp_path, [
-        "Z-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;40%;Zrealizowane",
-        "Z-2;04.08.2026;Lampa;Inne;1;100,00 zł;50,00 zł;;0%;Zrealizowane",
+        "Z-1;03.08.2026;Towar A;Inne;1;100,00 zł;0,00 zł;;0%;Zrealizowane",   # jawne zero
+        "Z-2;04.08.2026;Towar B;Inne;1;100,00 zł;;30,00 zł;0%;Zrealizowane",  # koszt z zysku
     ])
     m = transform_ecommerce(records)
-    assert m.discount_advice_basis == "ok"
-    assert "Zablokuj rabaty > 20% na **Regał**" in render_ecommerce_markdown(_payload(), m)
-    assert "ograniczyć rabaty" in template_narrative("ecommerce_demo", m)
+    assert m.profit_total == pytest.approx(130.0) and m.margin_pct == pytest.approx(65.0)
 
 
-def test_loss_without_deep_discount_has_no_discount_advice(tmp_path):
-    records, _ = _load(tmp_path, ["Z-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;0%;Zrealizowane"])
+# ---------------------------------------------------------------------------
+# Pkt 1: porady o rabatach — nigdy nakaz; znane straty do sprawdzenia
+# ---------------------------------------------------------------------------
+def test_losses_are_listed_for_review_without_discount_advice(tmp_path):
+    records, _ = _load(tmp_path, [
+        "Z-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;40%;Zrealizowane",
+        "Z-2;04.08.2026;Regał;Meble;1;300,00 zł;380,00 zł;;35%;Zrealizowane",
+        "Z-3;05.08.2026;Lampa;Inne;1;100,00 zł;120,00 zł;;0%;Zrealizowane",
+        "Z-4;05.08.2026;Lampa;Inne;1;100,00 zł;50,00 zł;;0%;Zrealizowane",
+    ])
     m = transform_ecommerce(records)
-    assert m.loss_orders_count == 1 and m.discount_advice_basis == "loss_without_deep_discount"
-    assert "Zablokuj rabaty" not in render_ecommerce_markdown(_payload(), m)
+    assert m.discount_advice_basis == "no_causal_basis"
+    assert m.loss_review == {"known_loss_orders": 3, "known_loss_total": -200.0, "deep_discount_loss_orders": 2,
+                             "deep_discount_loss_total": -180.0, "discount_threshold_pct": 20}
+    md = render_ecommerce_markdown(_payload(), m)
+    text = template_narrative("ecommerce_demo", m)
+    for body in (md, text):
+        assert "Zablokuj" not in body and "ograniczyć rabaty" not in body and "floor marży" not in body
+        assert "Do sprawdzenia: 3 zamówień stratnych" in body and "nie dowodzi przyczyny" in body
+        assert "-200,00" in body or "−200,00" in body
+
+
+def test_single_loss_is_review_only(tmp_path):
+    records, _ = _load(tmp_path, ["Z-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;40%;Zrealizowane"])
+    m = transform_ecommerce(records)
+    assert m.loss_orders_count == 1 and m.loss_review["deep_discount_loss_orders"] == 1
+    assert "Zablokuj" not in render_ecommerce_markdown(_payload(), m)
+
+
+def test_loss_counts_only_rows_with_known_cost(tmp_path):
+    records, _ = _load(tmp_path, [
+        "Z-1;03.08.2026;Regał;Meble;1;300,00 zł;400,00 zł;;40%;Zrealizowane",
+        "Z-2;04.08.2026;Lampa;Inne;1;100,00 zł;;;0%;Zrealizowane",
+    ])
+    m = transform_ecommerce(records)
+    assert m.loss_orders_count == 1 and m.loss_orders_total == pytest.approx(-100.0)
+    assert m.discount_advice_basis == "cost_missing" and m.profit_total is None
+    assert all(a["order_id"] != "Z-2" or a["type"] == "REVENUE_OUTLIER" for a in m.anomalies)
+
+
+def test_llm_payload_has_null_profit_and_rules(tmp_path):
+    from app.reporting import narrative as nar
+
+    m = transform_ecommerce(_load(tmp_path, CODEX_C)[0])
+    sent = nar._compact(m)
+    assert sent["profit_total"] is None and sent["margin_pct"] is None and sent.get("loss_review") is None
+    assert "nie oceniaj zysku ani marży" in nar.SYSTEM_PROMPT and "Nie formułuj nakazów" in nar.SYSTEM_PROMPT
 
 
 # ---------------------------------------------------------------------------
-# n8n: alert marzowy i przychodowy tylko przy podstawie
+# Pkt 2: powtorzony numer zamowienia odrzuca import przed zapisem
 # ---------------------------------------------------------------------------
-def test_n8n_alert_requires_wow_basis():
-    wf = json.loads(N8N_WORKFLOW.read_text(encoding="utf-8"))
-    code = next(n["parameters"]["jsCode"] for n in wf["nodes"] if n["name"] == "Format report")
-    assert "wowOk" in code and "m.wow_basis === 'ok'" in code
-    assert "(wowOk && m.wow.margin_delta_pp <= -3)" in code
+@pytest.mark.parametrize("amounts", [("65,00", "35,00"), ("35,00", "65,00")])
+def test_repeated_order_id_rejects_import_in_any_order(tmp_path, amounts):
+    rows = [f"ZAM-777;03.08.2026;Towar;Inne;1;{a} zł;10,00 zł;;0%;Zrealizowane" for a in amounts]
+    with pytest.raises(AmbiguousImportError) as exc:
+        _load(tmp_path, rows + ["ZAM-778;04.08.2026;Towar;Inne;1;50,00 zł;10,00 zł;;0%;Zrealizowane"])
+    msg = str(exc.value)
+    assert "2 wierszy ma powtórzony numer zamówienia" in msg and "odrzucony" in msg
+    assert "ZAM-777" not in msg and "777" not in msg
+    assert isinstance(exc.value, ValueError)
+
+
+# ---------------------------------------------------------------------------
+# C7 / pkt 1: potwierdzenie zakresu eksportu kolumnami export_start/export_end (bez zmian API)
+# ---------------------------------------------------------------------------
+EXP_HEADER = HEADER + ";export_start;export_end"
+
+
+def _d(day: date) -> str:
+    return day.strftime("%d.%m.%Y")
+
+
+def _rows(days, cost="80,00 zł", status="Zrealizowane", rev="100,00 zł", export=None, tag="R"):
+    """Jeden wiersz na dzien; `days` = lista dat; `export` = (od, do) jako tekst ISO dopisany do kazdego wiersza."""
+    tail = f";{export[0]};{export[1]}" if export else ""
+    return [f"{tag}-{d.isoformat()};{_d(d)};Towar;Inne;1;{rev};{cost};;0%;{status}{tail}" for d in days]
+
+
+def _span(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
+
+
+AUG3, AUG9, AUG10, AUG16 = date(2026, 8, 3), date(2026, 8, 9), date(2026, 8, 10), date(2026, 8, 16)
+EXP_AUG = ("2026-08-03", "2026-08-16")
+
+
+def _control_rows(export=EXP_AUG):
+    """Kontrola: 3–9.08 po 100/80, 10–16.08 po 100/85, completed -> marza 20% -> 15%."""
+    return (_rows(_span(AUG3, AUG9), export=export)
+            + _rows(_span(AUG10, AUG16), cost="85,00 zł", export=export))
+
+
+def _metrics(tmp_path, rows, header=EXP_HEADER, **kw):
+    records, rep = _load(tmp_path, rows, header=header)
+    return transform_ecommerce(records, **kw), records, rep
+
+
+def test_export_columns_confirm_coverage_without_api_parameter(tmp_path):
+    m, records, rep = _metrics(tmp_path, _control_rows())
+    assert {(r["export_start"], r["export_end"]) for r in records} == {(AUG3, AUG16)}
+    assert "export_start" not in rep.mapping.values() and "export_start" not in rep.unmapped_columns
+    assert m.export_coverage == "confirmed" and (m.export_from, m.export_to) == EXP_AUG
+    assert m.wow_basis == "ok" and m.wow["partial_week"] is False
+    assert (m.wow["margin_prev"], m.wow["margin_pct"], m.wow["margin_delta_pp"]) == (20.0, 15.0, -5.0)
+    assert "Marża spadła o 5,0 pp" in render_ecommerce_markdown(_payload(), m)
+
+
+@pytest.mark.parametrize("rows,reason", [
+    ([_control_rows()[0].replace(";2026-08-03;2026-08-16", ";2026-08-03;2026-08-17"), *_control_rows()[1:]],
+     "różne daty"),
+    ([*_control_rows()[:-1], _control_rows()[-1].rsplit(";", 2)[0] + ";;"], "puste albo nieczytelne"),
+    ([r.replace(";2026-08-03;2026-08-16", ";03.08.2026;16.08.2026") for r in _control_rows()], "nieczytelne"),
+    (_control_rows(export=("2026-08-04", "2026-08-16")), "poza zakresem"),
+    (_control_rows(export=("2026-08-16", "2026-08-03")), "początek po końcu"),
+    ([*_control_rows(), "R-x;31.02.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane;2026-08-03;2026-08-16"],
+     "odrzuconych"),
+])
+def test_contradictory_or_rejected_rows_block_confirmation(tmp_path, rows, reason):
+    m, _, rep = _metrics(tmp_path, rows)
+    assert m.export_coverage == "unconfirmed" and m.wow_basis == "export_coverage_unconfirmed"
+    assert any("Zakres eksportu niepotwierdzony" in w and reason in w for w in rep.warnings), rep.warnings
+
+
+def test_only_full_column_names_count(tmp_path):
+    header = HEADER + ";export start;eksport_end"
+    m, _, _ = _metrics(tmp_path, _control_rows(), header=header)
+    assert m.export_coverage == "unconfirmed"
+
+
+def test_one_export_column_is_not_a_confirmation(tmp_path):
+    rows = [r.rsplit(";", 1)[0] for r in _control_rows()]
+    m, _, rep = _metrics(tmp_path, rows, header=HEADER + ";export_start")
+    assert m.export_coverage == "unconfirmed" and any("brak kolumny export_end" in w for w in rep.warnings)
+
+
+def test_run_period_only_narrows_confirmed_coverage(tmp_path):
+    records, _ = _load(tmp_path, _control_rows(), header=EXP_HEADER)
+    narrowed = [r for r in records if r["date"] <= date(2026, 8, 14)]      # jak filtr runu do 14.08
+    m = transform_ecommerce(narrowed, period=(AUG3, date(2026, 8, 14)))
+    assert m.export_coverage == "confirmed" and m.weekly[-1]["coverage"] == "partial"
+    assert m.wow_basis == "partial_week"
+
+
+def test_run_period_filter_alone_does_not_confirm_export_coverage():
+    m = _fixture_metrics(period=(date(2026, 8, 1), date(2026, 8, 16)))
+    assert m.period_from == "2026-08-01" and m.export_coverage == "unconfirmed"
+    assert m.wow_basis == "export_coverage_unconfirmed"
+    md = render_ecommerce_markdown(_payload(), m)
+    assert "Marża spadła" not in md and "Przychód spadł" not in md
+    assert "nie potwierdza zakresu eksportu" in md and "nie został osobno potwierdzony" in md
+
+
+def test_sunday_without_sales_keeps_week_full(tmp_path):
+    days = [d for d in _span(AUG10, AUG16) if d != AUG16]                   # niedziela 16.08 bez sprzedazy
+    rows = _rows(_span(AUG3, AUG9), export=EXP_AUG) + _rows(days, cost="85,00 zł", export=EXP_AUG)
+    m, _, _ = _metrics(tmp_path, rows)
+    assert m.weekly[-1]["days"] == 6 and m.weekly[-1]["coverage"] == "full"
+    assert m.wow["partial_week"] is False and m.wow_basis == "ok"
+
+
+def test_year_boundary_weeks_are_adjacent(tmp_path):
+    exp = ("2026-12-28", "2027-01-10")
+    rows = (_rows(_span(date(2026, 12, 28), date(2027, 1, 3)), export=exp)
+            + _rows(_span(date(2027, 1, 4), date(2027, 1, 10)), cost="85,00 zł", export=exp))
+    m, _, _ = _metrics(tmp_path, rows)
+    assert (m.wow["prev_week"], m.wow["week"]) == ("2026-W53", "2027-W01")
+    assert m.wow_basis == "ok" and m.wow["margin_delta_pp"] == -5.0
+
+
+def test_gap_week_w32_w34_has_no_basis(tmp_path):
+    exp = ("2026-08-03", "2026-08-23")
+    rows = _rows(_span(AUG3, AUG9), export=exp) + _rows(_span(date(2026, 8, 17), date(2026, 8, 23)), export=exp)
+    m, _, _ = _metrics(tmp_path, rows)
+    assert (m.wow["prev_week"], m.wow["week"]) == ("2026-W32", "2026-W34")
+    assert m.wow_basis == "weeks_not_adjacent"
+
+
+def test_empty_last_export_week_has_no_basis(tmp_path):
+    m, _, _ = _metrics(tmp_path, _control_rows(export=("2026-08-03", "2026-08-23")))
+    assert m.wow["week"] == "2026-W33" and m.wow_basis == "last_week_not_range_end"
+
+
+def test_confirmed_coverage_marks_weeks():
+    m = _fixture_metrics(export=(date(2026, 8, 1), date(2026, 8, 16)))
+    cov = {w["week"]: w["coverage"] for w in m.weekly}
+    assert cov == {"2026-W31": "partial", "2026-W32": "full", "2026-W33": "full"}
+
+
+@pytest.mark.parametrize("second,reason", [
+    ([*_rows(_span(AUG10, AUG16)[:-1], export=EXP_AUG),
+      *_rows([AUG16], status="Oczekujące", export=EXP_AUG)], "mixed pending"),
+    ([*_rows(_span(AUG10, AUG16)[:-1], export=EXP_AUG),
+      *_rows([AUG16], status="W kompletacji u kuriera", export=EXP_AUG)], "unknown status"),
+    (_rows(_span(AUG10, AUG16), cost="", export=EXP_AUG), "missing cost"),
+    (_rows(_span(AUG10, AUG16), status="Oczekujące", export=EXP_AUG), "pending-only"),
+])
+def test_unverified_week_data_has_no_basis(tmp_path, second, reason):
+    m, _, _ = _metrics(tmp_path, _rows(_span(AUG3, AUG9), export=EXP_AUG) + second)
+    assert m.wow_basis == "unverified_data", reason
+
+
+def test_missing_status_column_has_no_basis(tmp_path):
+    header = "Nr zamówienia;Data sprzedaży;Nazwa produktu;Kategoria;Ilość;Wartość brutto;Koszt zakupu;export_start;export_end"
+    rows = [f"S-{d.day};{_d(d)};Towar;Inne;1;100,00 zł;80,00 zł;2026-08-03;2026-08-16" for d in _span(AUG3, AUG16)]
+    m, records, _ = _metrics(tmp_path, rows, header=header)
+    assert {r["status_origin"] for r in records} == {"generated"}
+    assert m.rows_status_generated == 14 and m.wow_basis == "unverified_data"
+
+
+def test_week_without_cost_then_cost_has_no_false_margin_drop(tmp_path):
+    rows = _rows(_span(AUG3, AUG9), cost="", export=EXP_AUG) + _rows(_span(AUG10, AUG16), cost="85,00 zł", export=EXP_AUG)
+    m, _, _ = _metrics(tmp_path, rows)
+    assert m.wow["margin_delta_pp"] is None and m.wow_basis == "unverified_data"
+
+
+# ---------------------------------------------------------------------------
+# C7 / pkt 2: raport e-commerce z danych klienta nigdy nie bierze tekstu z LLM
+# ---------------------------------------------------------------------------
+def _write(tmp_path, m, status, n=1):
+    return ReportGenerator(tmp_path / f"reports-{status.value}", llm_api_key="sk-test-synthetic").write(
+        "ecommerce_demo", "abcdef0123456789", status, m, "test", n, datetime(2026, 12, 12, 10, 0))
+
+
+@pytest.mark.parametrize("rows", [CODEX_C, None], ids=["missing-cost", "complete-control"])
+def test_live_ecommerce_report_never_calls_llm(monkeypatch, tmp_path, rows):
+    from app.reporting import narrative as nar
+
+    calls = []
+    monkeypatch.setattr(nar, "_llm_narrative", lambda *a, **k: calls.append(1) or "Utrzymaj rabaty.")
+    if rows is None:
+        m, _, _ = _metrics(tmp_path, _control_rows())
+    else:
+        m = transform_ecommerce(_load(tmp_path, rows)[0])
+    rep = _write(tmp_path, m, DataStatus.LIVE_DATA)
+    assert calls == [] and rep.narrative_source == "TEMPLATE" and "Utrzymaj rabaty" not in rep.narrative
+    for path in (rep.md, rep.html, rep.json):
+        assert "Utrzymaj rabaty" not in path.read_text(encoding="utf-8")
+
+
+def test_mock_ecommerce_report_keeps_llm_opt_in(monkeypatch, tmp_path):
+    from app.reporting import narrative as nar
+
+    monkeypatch.setattr(nar, "_llm_narrative", lambda *a, **k: "Streszczenie modelu.")
+    m = transform_ecommerce(_load(tmp_path, CODEX_C)[0])
+    rep = _write(tmp_path, m, DataStatus.MOCK_DATA)
+    assert rep.narrative_source == "LLM" and rep.narrative == "Streszczenie modelu."
+    body = rep.md.read_text(encoding="utf-8")
+    assert "Streszczenie modelu." in body and "Zysk i marża nieokreślone" in body
+
+
+def test_unknown_status_or_cost_never_says_healthy_margin(tmp_path):
+    rows = ["Z-1;03.08.2026;Towar A;Inne;1;100,00 zł;50,00 zł;;0%;Zrealizowane",
+            "Z-2;03.08.2026;Towar B;Inne;1;500,00 zł;50,00 zł;;0%;W kompletacji u kuriera"]
+    m = transform_ecommerce(_load(tmp_path, rows)[0])
+    md = render_ecommerce_markdown(_payload(), m)
+    assert m.margin_pct == 50.0 and "MARŻA ZDROWA" not in md and "MARŻA NIEZWERYFIKOWANA" in md
+    m2 = transform_ecommerce(_load(tmp_path, CODEX_C)[0])
+    assert "MARŻA ZDROWA" not in render_ecommerce_markdown(_payload(), m2)
+
+
+# ---------------------------------------------------------------------------
+# C7 / pkt 3: n8n — wykonanie kodu "Format report" w Node na metrykach z transformacji
+# ---------------------------------------------------------------------------
+NODE = shutil.which("node")
+
+_N8N_RUNNER = """
+const fs = require('fs');
+const wf = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+const code = wf.nodes.find(n => n.name === 'Format report').parameters.jsCode;
+const items = JSON.parse(fs.readFileSync(0, 'utf8'));
+const out = new Function('$input', code)({ all: () => items.map(json => ({ json })) });
+process.stdout.write(JSON.stringify(out.map(o => [o.json.needs_attention, o.json.summary_markdown])));
+"""
+
+
+def _n8n_full(*results: dict) -> list[list]:
+    proc = subprocess.run(  # noqa: S603 -- lokalny Node, staly kod testu, syntetyczne dane
+        [NODE, "-e", _N8N_RUNNER, str(N8N_WORKFLOW)], input=json.dumps(list(results)),
+        capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(proc.stdout)
+
+
+def _n8n(*results: dict) -> list[bool]:
+    return [flag for flag, _ in _n8n_full(*results)]
+
+
+def _run_json(m=None, **extra) -> dict:
+    metrics = json.loads(m.model_dump_json()) if m is not None else {}
+    return {"pipeline": "ecommerce_demo", "run_id": "r", "run_status": "SUCCESS", "data_status": "LIVE_DATA",
+            "records_processed": 1, "execution_time_sec": 0, "metrics": metrics, **extra}
+
+
+@pytest.mark.skipif(NODE is None, reason="brak Node.js")
+def test_n8n_alerts_only_on_verified_weeks(tmp_path):
+    control, _, _ = _metrics(tmp_path, _control_rows())
+    no_cost, _, _ = _metrics(tmp_path, _rows(_span(AUG3, AUG9), cost="", export=EXP_AUG)
+                             + _rows(_span(AUG10, AUG16), cost="85,00 zł", export=EXP_AUG))
+    unconfirmed, _, _ = _metrics(tmp_path, _control_rows(export=None), header=HEADER)
+    assert _n8n(_run_json(control), _run_json(no_cost), _run_json(unconfirmed)) == [True, False, False]
+
+
+@pytest.mark.skipif(NODE is None, reason="brak Node.js")
+def test_n8n_requires_literal_false_and_real_numbers():
+    def wow(**kw):
+        return {"wow": {"week": "2026-W33", "prev_week": "2026-W32", "revenue_delta_pct": 0, "margin_delta_pp": 0,
+                        "partial_week": False, **kw}}
+    cases = [
+        ({"wow_basis": "ok", **wow(margin_delta_pp=-5)}, True),             # kontrola: 20% -> 15%
+        ({"wow_basis": "ok", **wow(revenue_delta_pct=-15)}, True),          # prog przychodu
+        ({"wow_basis": "ok", **wow(margin_delta_pp=-2.9)}, False),
+        ({"wow_basis": "ok", **wow(margin_delta_pp=-4, partial_week=True)}, False),
+        ({"wow_basis": "ok", **wow(margin_delta_pp=-4, partial_week="false")}, False),
+        ({"wow_basis": "ok", **wow(margin_delta_pp=-4, partial_week=None)}, False),
+        ({"wow_basis": "ok", "wow": {"week": "W", "prev_week": "V", "margin_delta_pp": -4}}, False),
+        (wow(margin_delta_pp=-4), False),                                   # brak pola wow_basis
+        ({"wow_basis": "ok", **wow(margin_delta_pp="-4")}, False),          # napis to nie liczba
+        ({"wow_basis": "ok", **wow(revenue_delta_pct="-20.0")}, False),
+        ({"wow_basis": "ok", **wow(margin_delta_pp=None)}, False),
+    ]
+    results = [{**_run_json(), "metrics": metrics} for metrics, _ in cases]
+    assert _n8n(*results) == [exp for _, exp in cases]
+
+
+@pytest.mark.skipif(NODE is None, reason="brak Node.js")
+def test_n8n_text_says_nd_instead_of_null(tmp_path):
+    m = transform_ecommerce(_load(tmp_path, CODEX_C)[0])
+    (_flag, text), = _n8n_full(_run_json(m))
+    assert "null" not in text and "margin n/d" in text and "(n/d)" in text
+
+
+@pytest.mark.skipif(NODE is None, reason="brak Node.js")
+def test_n8n_keeps_run_error_alerts():
+    assert _n8n(_run_json(run_status="FAILED", error="AmbiguousImportError: plik odrzucony"),
+                _run_json(data_status="BLOCKED_MISSING_SECRET")) == [True, True]
+
+
+# ---------------------------------------------------------------------------
+# C7 / obserwacje z plikow: pusty numer, brak statusu, tydzien bez przychodu
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("blank", [" ", ""])
+def test_blank_order_id_cell_rejects_import(tmp_path, blank):
+    rows = ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
+            f"{blank};04.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane"]
+    with pytest.raises(AmbiguousImportError, match="1 wierszy ma pusty numer zamówienia"):
+        _load(tmp_path, rows)
+
+
+def test_without_order_id_column_ids_are_still_generated(tmp_path):
+    header = "Data sprzedaży;Wartość brutto;Koszt zakupu;Status zamówienia"
+    records, rep = _load(tmp_path, ["03.08.2026;100,00 zł;80,00 zł;Zrealizowane",
+                                    "04.08.2026;100,00 zł;80,00 zł;Zrealizowane"], header=header)
+    assert [r["order_id"] for r in records] == ["ROW-00001", "ROW-00002"] and "order_id" in rep.generated
+
+
+def test_missing_status_column_is_unreported_not_completed(tmp_path):
+    header = "Nr zamówienia;Data sprzedaży;Wartość brutto;Koszt zakupu"
+    rows = [f"S-{d};{d:02d}.08.2026;100,00 zł;80,00 zł" for d in range(3, 17)]
+    m = transform_ecommerce(_load(tmp_path, rows, header=header)[0])
+    assert m.revenue_total == pytest.approx(1400.0)
+    assert m.revenue_unreported == pytest.approx(1400.0) and m.orders_unreported == 14
+    assert m.revenue_completed == 0.0 and m.orders_completed == 0
+    md = render_ecommerce_markdown(_payload(), m)
+    assert "| w tym zrealizowane | 0,00 |" in md and "| w tym bez statusu (niepotwierdzone) | 1 400,00 |" in md
+    assert "bez statusu w pliku 1 400,00" in template_narrative("ecommerce_demo", m)
+
+
+def test_week_without_positive_revenue_has_no_margin_and_no_alert(tmp_path):
+    rows = (_rows(_span(AUG3, AUG9), export=EXP_AUG)
+            + _rows(_span(AUG10, AUG16), rev="0,00 zł", cost="0,00 zł", export=EXP_AUG))
+    m, _, _ = _metrics(tmp_path, rows)
+    weeks = {w["week"]: w for w in m.weekly}
+    assert weeks["2026-W32"]["margin_pct"] == 20.0 and weeks["2026-W33"]["margin_pct"] is None
+    assert weeks["2026-W33"]["profit"] == 0.0
+    assert m.wow["margin_pct"] is None and m.wow["margin_delta_pp"] is None
+    assert m.wow_basis == "non_positive_revenue"
+    md = render_ecommerce_markdown(_payload(), m)
+    assert "Marża spadła" not in md and "Przychód spadł" not in md and "-20" not in md.split("## Metryki")[0]
+    if NODE:
+        assert _n8n(_run_json(m)) == [False]
 
 
 def test_polish_l_in_status_is_recognized(tmp_path):

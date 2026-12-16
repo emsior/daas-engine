@@ -205,8 +205,9 @@ class EcommerceOrder(BaseModel):
     product: str
     category: str
     revenue: float   # ujemny przychod i koszt = korekta/zwrot (mapper przepuszcza je z ostrzezeniem)
-    cost: float
-    profit: float
+    # None = brak kosztu i zysku w pliku (cost_origin/profit_origin "missing"): NULL w DuckDB, nie 0
+    cost: float | None
+    profit: float | None
     discount: float = Field(ge=0, le=1, description="udział rabatu 0-1")
     # "unknown" = status w pliku, ktorego mapper nie rozpoznal (albo pusta komorka): poza wynikiem, pokazany obok
     status: Literal["completed", "refunded", "cancelled", "pending", "unknown"]
@@ -214,14 +215,22 @@ class EcommerceOrder(BaseModel):
     # Pochodzenie kwot per wiersz (mapper pliku klienta). Domyslne wartosci = zrodla bez mappera (fixture, Apify).
     cost_origin: Literal["source", "explicit_zero", "derived_from_profit", "missing"] = "source"
     profit_origin: Literal["source", "derived", "missing"] = "source"
-    # Wiersze z tym samym order_id odrzucone przez mapper (zostaje pierwszy) i ich laczny przychod.
-    duplicate_rows_dropped: int = Field(default=0, ge=0)
-    duplicate_revenue_dropped: float = 0.0
+    # "generated" = w pliku nie bylo kolumny statusu (mapper przyjal completed)
+    status_origin: Literal["source", "generated"] = "source"
+    # zakres eksportu potwierdzony kolumnami export_start/export_end (ten sam w kazdym wierszu); None = brak potwierdzenia
+    export_start: date | None = None
+    export_end: date | None = None
 
     @field_validator("status", mode="before")
     @classmethod
     def _norm_status(cls, v: Any) -> Any:
         return str(v).strip().lower() if v is not None else v
+
+    @field_validator("cost", "profit", mode="before")
+    @classmethod
+    def _nan_is_missing(cls, v: Any) -> Any:
+        """Pusta komorka z mappera (NaN) to brak wartosci, nie liczba."""
+        return None if isinstance(v, float) and v != v else v
 
 
 class EcommerceMetrics(BaseModel):
@@ -230,9 +239,9 @@ class EcommerceMetrics(BaseModel):
     orders_refunded: int
     orders_cancelled: int
     revenue_total: float
-    cost_total: float
-    profit_total: float
-    margin_pct: float | None       # None gdy przychod calkowity <= 0 (marza nieokreslona)
+    cost_total: float | None       # None gdy w wyniku jest wiersz bez kosztu (koszt niepelny)
+    profit_total: float | None     # None gdy w wyniku jest wiersz bez kosztu (zysk niezweryfikowany)
+    margin_pct: float | None       # None gdy przychod calkowity <= 0 albo zysk nieokreslony
     avg_order_value: float | None  # None gdy przychod calkowity <= 0
     avg_discount_pct: float
     loss_orders: list[dict[str, Any]]
@@ -246,6 +255,9 @@ class EcommerceMetrics(BaseModel):
     # --- wiarygodnosc wyniku (pola dodane; znaczenie pol powyzej bez zmian) ---
     # revenue_total = revenue_completed + revenue_pending; statusy nierozpoznane sa poza wynikiem.
     revenue_completed: float = 0.0
+    # brak kolumny statusu w pliku: kwota jest w wyniku, ale realizacja niepotwierdzona (nie liczy sie do zrealizowanych)
+    revenue_unreported: float = 0.0
+    orders_unreported: int = 0
     revenue_pending: float = 0.0
     orders_pending: int = 0
     orders_unknown_status: int = 0
@@ -256,16 +268,19 @@ class EcommerceMetrics(BaseModel):
     rows_cost_derived_from_profit: int = 0
     rows_cost_missing: int = 0
     rows_profit_from_source: int = 0
-    # powtorzone order_id: odrzucone wiersze i ich przychod (pozycja zamowienia czy dubel — nieustalone)
-    rows_duplicate_id: int = 0
-    revenue_duplicate_rows_dropped: float = 0.0
-    # zakres eksportu: "declared" gdy run ma period_from/period_to, inaczej "unknown"
-    export_range: Literal["declared", "unknown"] = "unknown"
+    rows_status_generated: int = 0
+    # filtr okresu runu (period_from/period_to) — to NIE jest potwierdzenie, co obejmuje eksport
     period_from: str | None = None
     period_to: str | None = None
+    # pokrycie eksportu potwierdzone osobno (od–do); bez potwierdzenia porownanie tygodni nie ma podstawy
+    export_coverage: Literal["confirmed", "unconfirmed"] = "unconfirmed"
+    export_from: str | None = None
+    export_to: str | None = None
     # podstawa wnioskow: "ok" albo kod powodu wstrzymania
     wow_basis: str = "no_comparison"
     discount_advice_basis: str = "no_loss_orders"
+    # zamowienia stratne ze znanym kosztem do sprawdzenia: liczby i kwoty, bez wniosku o przyczynie (bez wysylki do LLM)
+    loss_review: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------

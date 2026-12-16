@@ -84,7 +84,12 @@ class ReportGenerator:
         md_path = self.reports_dir / f"{base}.md"
         html_path = self.reports_dir / f"{base}.html"
 
-        narrative, narrative_source = build_narrative(pipeline, metrics, client_name, api_key=self.llm_api_key)
+        # Raport e-commerce z danych klienta (LIVE_DATA): zawsze deterministyczny szablon, bez wywolania LLM —
+        # sam prompt nie zatrzyma niepopartej porady. Opt-in LLM zostaje dla danych mock i innych pipeline'ow.
+        live_ecommerce = (isinstance(metrics, EcommerceMetrics)
+                          and getattr(data_status, "value", data_status) == DataStatus.LIVE_DATA.value)
+        narrative, narrative_source = build_narrative(pipeline, metrics, client_name,
+                                                      api_key=None if live_ecommerce else self.llm_api_key)
 
         payload = {
             "run_id": run_id,
@@ -173,7 +178,12 @@ def _fmt_discount(value: Any) -> str:
     return pct(None if value is None else 100 * float(value), 0)
 
 
-_MONEY_COLS: dict[str, Callable[[Any], str]] = {"revenue": pln, "cost": pln, "profit": pln, "aov": pln}
+def _money_nd(value: Any) -> str:
+    """Kwota albo `n/d`, gdy brak podstawy (np. zysk grupy z wierszem bez kosztu) — nigdy `0,00` za brak danych."""
+    return "n/d" if value is None else pln(value)
+
+
+_MONEY_COLS: dict[str, Callable[[Any], str]] = {"revenue": pln, "cost": _money_nd, "profit": _money_nd, "aov": pln}
 
 
 def _table(rows: list[dict[str, Any]], cols: list[str], formats: dict[str, Callable[[Any], str]] | None = None,
@@ -239,20 +249,23 @@ def _basis_section(m: EcommerceMetrics) -> str:
     """Sekcja "Podstawa wniosków": które kwoty wchodzą do wyniku i czego raport nie wnioskuje (czytelne w 60 s)."""
     s = "## Podstawa wniosków\n\n"
     s += (f"- Przychód w wyniku {_pln(m.revenue_total)}: zrealizowane {_pln(m.revenue_completed)}, "
-          f"w tym oczekujące {_pln(m.revenue_pending)} ({m.orders_pending} zam.). "
+          f"oczekujące {_pln(m.revenue_pending)} ({m.orders_pending} zam.), "
+          f"bez statusu (niepotwierdzone) {_pln(m.revenue_unreported)}. "
           f"Zwroty i anulowane są poza wynikiem.\n")
     if m.orders_unknown_status:
         s += (f"- Nierozpoznany status: {m.orders_unknown_status} wierszy, {_pln(m.revenue_unknown_status)} "
               "— poza wynikiem.\n")
     s += "- Koszt w wierszach wyniku: " + ", ".join(
         f"{label} {getattr(m, field)}" for field, label in _COST_ORIGIN_LABELS) + ".\n"
-    if m.rows_duplicate_id:
-        s += (f"- Powtórzone numery zamówień: {m.rows_duplicate_id} wierszy odrzuconych, "
-              f"{_pln(m.revenue_duplicate_rows_dropped)} poza wynikiem.\n")
-    if m.export_range == "declared":
-        s += f"- Zakres eksportu: {m.period_from or '…'} – {m.period_to or '…'}.\n"
+    if m.orders_unreported:
+        s += (f"- Bez statusu w pliku: {m.orders_unreported} zam., {_pln(m.revenue_unreported)} — w wyniku jako "
+              "niepotwierdzone, nie jako zrealizowane.\n")
+    if m.period_from or m.period_to:
+        s += f"- Filtr okresu runu: {m.period_from or '…'} – {m.period_to or '…'} (nie potwierdza zakresu eksportu).\n"
+    if m.export_coverage == "confirmed":
+        s += f"- Zakres eksportu potwierdzony: {m.export_from} – {m.export_to}.\n"
     else:
-        s += "- Zakres eksportu: nie podano.\n"
+        s += "- Zakres eksportu: niepotwierdzony.\n"
     for note in basis_notes(m):
         s += f"- **{md_text(note)}**\n"
     return s + "\n"
@@ -261,11 +274,15 @@ def _basis_section(m: EcommerceMetrics) -> str:
 def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, language: str = DEFAULT_LANGUAGE) -> str:
     if m.margin_pct is None:
         verdict = "MARŻA NIEOKREŚLONA"
+    elif m.orders_unknown_status:
+        # wiersze z nierozpoznanym statusem sa poza wynikiem: marza wyniku nie jest pelnym obrazem
+        verdict = "MARŻA NIEZWERYFIKOWANA"
     else:
         verdict = "MARŻA ZDROWA" if m.margin_pct >= 25 else "MARŻA POD PRESJĄ" if m.margin_pct >= 10 else "MARŻA KRYTYCZNA"
     s = _header(payload, report_title("ecommerce_demo", language))
     s += f"## WNIOSEK\n\n**{verdict}** — marża **{pct(m.margin_pct, 2)}**, przychód **{_pln(m.revenue_total)}**, "
-    s += f"zysk **{_pln(m.profit_total)}**, {m.loss_orders_count} zamówień stratnych (łącznie {_pln(m.loss_orders_total)}).\n\n"
+    s += (f"zysk **{_money_nd(m.profit_total)}**, {m.loss_orders_count} zamówień stratnych z ustalonym kosztem "
+          f"(łącznie {_pln(m.loss_orders_total)}).\n\n")
     s += _basis_section(m)
     if m.wow:
         w = m.wow
@@ -284,8 +301,9 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         {"metryka": "Przychód", "wartość": _pln(m.revenue_total)},
         {"metryka": "w tym zrealizowane", "wartość": _pln(m.revenue_completed)},
         {"metryka": "w tym oczekujące", "wartość": _pln(m.revenue_pending)},
-        {"metryka": "Koszt", "wartość": _pln(m.cost_total)},
-        {"metryka": "Zysk", "wartość": _pln(m.profit_total)},
+        {"metryka": "w tym bez statusu (niepotwierdzone)", "wartość": _pln(m.revenue_unreported)},
+        {"metryka": "Koszt", "wartość": _money_nd(m.cost_total)},
+        {"metryka": "Zysk", "wartość": _money_nd(m.profit_total)},
         {"metryka": "Marża", "wartość": pct(m.margin_pct, 2)},
         {"metryka": "Średnia wartość zamówienia", "wartość": "n/d" if m.avg_order_value is None else _pln(m.avg_order_value)},
         {"metryka": "Średni rabat", "wartość": pct(m.avg_discount_pct, 2)},
@@ -302,7 +320,7 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         m.top_categories, cat_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1, "revenue_share_pct": _fmt_pct1},
         headers=_headers_for(cat_cols, language))
     if any(c.get("margin_pct") is None for c in m.top_categories):
-        s += "\n_n/d — kategoria bez przychodu (marża nieokreślona)._\n"
+        s += "\n_n/d — kategoria bez przychodu albo z wierszem bez kosztu (zysk i marża nieokreślone)._\n"
     prod_cols = ["product", "orders", "units", "revenue", "profit"]
     s += "\n## Top produkty\n\n" + _table(m.top_products, prod_cols, _MONEY_COLS,
                                           headers=_headers_for(prod_cols, language))
@@ -320,15 +338,10 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         if w["revenue_delta_pct"] is not None and w["revenue_delta_pct"] <= -15 and not w.get("partial_week"):
             s += (f"- Przychód spadł o {pct(abs(w['revenue_delta_pct']))} tydzień do tygodnia ({_pln(w['revenue_prev'])} → {_pln(w['revenue'])}) — "
                   f"sprawdź w tym tygodniu: ruch/reklamy, dostępność top produktów, konkurencję cenową.\n")
-        if w["margin_delta_pp"] <= -3:
+        if w["margin_delta_pp"] is not None and w["margin_delta_pp"] <= -3:
             s += f"- Marża spadła o {pp(abs(w['margin_delta_pp'])).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — przejrzyj rabaty i koszty zakupu z ostatniego tygodnia.\n"
-        elif w["margin_delta_pp"] >= 3:
-            s += f"- Marża wzrosła o {pp(w['margin_delta_pp']).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — utrzymaj politykę rabatową z tego tygodnia.\n"
-    if m.loss_orders_count and m.discount_advice_basis == "ok":
-        worst = next((r for r in m.loss_orders if (r.get("discount") or 0) > 0.20), m.loss_orders[0])
-        s += f"- Zablokuj rabaty > 20% na **{md_text(worst['product'])}** — każde takie zamówienie kończy się stratą.\n"
-    if m.loss_orders_count and m.discount_advice_basis not in {"duplicate_ids", "cost_missing"}:
-        s += f"- Ustaw twardy floor marży 5% w koszyku; {m.loss_orders_count} zamówień by go nie przeszło.\n"
+        elif w["margin_delta_pp"] is not None and w["margin_delta_pp"] >= 3:
+            s += f"- Marża wzrosła o {pp(w['margin_delta_pp']).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — do sprawdzenia, co się zmieniło (bez wniosku o przyczynie).\n"
     for note in basis_notes(m):
         s += f"- {md_text(note)}\n"
     if m.top_categories:

@@ -32,8 +32,10 @@ SYSTEM_PROMPT = (
     "ZASADA BEZWZGLĘDNA: każda liczba w tekście musi pochodzić wprost z JSON — nie licz nic sam, "
     "nie zaokrąglaj inaczej niż w danych, nie wymyślaj wartości. Jeśli czegoś nie ma w JSON, nie wspominaj o tym. "
     "Zakończ jednym zdaniem z najważniejszą rekomendacją. "
-    "Jeśli pole wow_basis albo discount_advice_basis ma wartość inną niż \"ok\", nie formułuj odpowiednio "
-    "wniosków tydzień do tygodnia ani porad o rabatach — napisz, że brak do nich podstawy."
+    "Jeśli pole wow_basis ma wartość inną niż \"ok\", nie formułuj wniosków tydzień do tygodnia — napisz, "
+    "że brak do nich podstawy. Jeśli profit_total albo margin_pct ma wartość null, nie oceniaj zysku ani marży "
+    "i napisz, że są nieokreślone z powodu brakujących kosztów. Nie formułuj nakazów dotyczących rabatów: "
+    "zamówienia stratne opisz jako do sprawdzenia, bez wniosku o przyczynie."
 )
 
 
@@ -47,21 +49,27 @@ _NEVER_SEND = frozenset({"order_id", "product", "client_name", "host", "package_
 def basis_notes(m: EcommerceMetrics) -> list[str]:
     """Powody wstrzymania wnioskow (PL), te same w JSON, Markdown, HTML i streszczeniu szablonowym.
 
-    Pusta lista = raport ma podstawe do porad i porownan, ktore pokazuje."""
+    Pusta lista = raport ma podstawe do porownan, ktore pokazuje. Porady o rabatach raport nie formuluje nigdy."""
     notes: list[str] = []
-    dup = (f"powtórzone numery zamówień ({m.rows_duplicate_id} wierszy, {pln(m.revenue_duplicate_rows_dropped)} "
-           "poza wynikiem) — nie wiadomo, czy to pozycje zamówienia, czy duble")
-    discount = {
-        "duplicate_ids": dup,
-        "cost_missing": f"{m.rows_cost_missing} wierszy wyniku bez kosztu (brak kosztu przyjęto jako 0, zysk niezweryfikowany)",
-        "loss_without_deep_discount": "zamówienia stratne nie mają rabatu powyżej 20%",
-    }.get(m.discount_advice_basis)
-    if discount:
-        notes.append(f"Brak podstawy do porady o rabatach: {discount}.")
+    if m.profit_total is None:
+        notes.append(f"Zysk i marża nieokreślone: {m.rows_cost_missing} wierszy wyniku bez kosztu i zysku "
+                     "(brak danych, nie zero) — uzupełnij koszty w eksporcie.")
+    if m.loss_review:
+        r = m.loss_review
+        notes.append(f"Do sprawdzenia: {r['known_loss_orders']} zamówień stratnych z ustalonym kosztem, łącznie "
+                     f"{pln(r['known_loss_total'])}; z rabatem > {r['discount_threshold_pct']}%: "
+                     f"{r['deep_discount_loss_orders']} ({pln(r['deep_discount_loss_total'])}). Współwystępowanie "
+                     "straty i rabatu nie dowodzi przyczyny — raport nie formułuje porady o rabatach.")
     wow = {
-        "duplicate_ids": dup,
-        "export_range_unknown": "zakres eksportu nie został podany, więc skrajne tygodnie mogą być niepełne",
-        "partial_week": "porównywane tygodnie nie są w całości objęte zakresem eksportu",
+        "export_coverage_unconfirmed": "zakres eksportu nie został osobno potwierdzony (filtr okresu runu tego "
+                                       "nie zastępuje), więc skrajne tygodnie mogą być niepełne",
+        "weeks_not_adjacent": "porównywane tygodnie nie sąsiadują ze sobą",
+        "non_positive_revenue": "w porównywanym tygodniu przychód nie jest dodatni, więc marża jest nieokreślona",
+        "partial_week": "porównywane tygodnie nie są w całości objęte potwierdzonym zakresem eksportu",
+        "last_week_not_range_end": "po ostatnim porównywanym tygodniu zakres eksportu trwa dalej (np. tydzień bez "
+                                   "sprzedaży na końcu), więc nie jest to ostatni tydzień zakresu",
+        "unverified_data": "w porównywanych tygodniach są zamówienia oczekujące, wiersze bez kosztu albo "
+                           "ze statusem nieustalonym lub dopełnionym",
     }.get(m.wow_basis)
     if wow:
         notes.append(f"Brak podstawy do wniosków i alertów tydzień do tygodnia: {wow}.")
@@ -161,13 +169,15 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
             return "Brak zamówień w analizowanym pliku — streszczenie niedostępne."
         s = (f"Raport{who} obejmuje {m.orders_total} zamówień ({m.orders_completed} zrealizowanych, "
              f"{m.orders_refunded} zwrotów, {m.orders_cancelled} anulowanych). Przychód wyniósł {_pln(m.revenue_total)} "
-             f"(w tym oczekujące {_pln(m.revenue_pending)}) "
-             f"przy koszcie {_pln(m.cost_total)}, co daje zysk {_pln(m.profit_total)} i marżę {pct(m.margin_pct, 2)}. "
-             f"Średnia wartość zamówienia to {'n/d' if m.avg_order_value is None else _pln(m.avg_order_value)}, średni rabat {pct(m.avg_discount_pct, 2)}.")
+             f"(w tym oczekujące {_pln(m.revenue_pending)}"
+             + (f", bez statusu w pliku {_pln(m.revenue_unreported)}" if m.orders_unreported else "") + ")"
+             + (f" przy koszcie {_pln(m.cost_total)}, co daje zysk {_pln(m.profit_total)} i marżę {pct(m.margin_pct, 2)}. "
+                if m.profit_total is not None else "; koszt, zysk i marża są nieokreślone (brak kosztów w części wierszy). ")
+             + f"Średnia wartość zamówienia to {'n/d' if m.avg_order_value is None else _pln(m.avg_order_value)}, średni rabat {pct(m.avg_discount_pct, 2)}.")
         if m.loss_orders_count:
-            s += (f" Wykryto {m.loss_orders_count} zamówień stratnych o łącznym wyniku {_pln(m.loss_orders_total)} — "
-                  f"to pierwszy obszar do naprawy.")
-        if m.wow:
+            s += (f" {m.loss_orders_count} zamówień stratnych z ustalonym kosztem o łącznym wyniku "
+                  f"{_pln(m.loss_orders_total)} — do sprawdzenia.")
+        if m.wow and m.wow_basis == "ok":
             w = m.wow
             dr = w["revenue_delta_pct"]
             kier = "wzrósł" if (dr or 0) > 0 else "spadł" if (dr or 0) < 0 else "nie zmienił się"
@@ -178,12 +188,12 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
             top = m.top_categories[0]
             s += (f" Największą kategorią jest {top['category']} ({pct(top['revenue_share_pct'])} przychodu, "
                   f"marża {pct(top['margin_pct'])}).")
-        if m.discount_advice_basis == "ok":
-            rec = "ograniczyć rabaty na produktach, które generują straty"
+        if m.profit_total is None:
+            rec = "uzupełnić koszty brakujących wierszy przed oceną zysku i marży"
         elif m.loss_orders_count:
-            rec = "uzupełnić dane wskazane niżej przed decyzją o rabatach"
+            rec = "przejrzeć zamówienia stratne wskazane w raporcie, bez wniosku o przyczynie"
         else:
-            rec = "utrzymać politykę cenową i monitorować marżę tydzień do tygodnia"
+            rec = "monitorować marżę tydzień do tygodnia"
         s += f" Rekomendacja: {rec}."
         for note in basis_notes(m):
             s += f" {note}"
