@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.core.policy import append_audit_line
+
 #: Zmienne srodowiska, bez ktorych interpreter/narzedzia nie startuja; reszta jest celowo odcinana
 #: (test ma dowiesc, ze podproces nie polega na innych zmiennych DAAS_*).
 _OS_ESSENTIAL_ENV = ("PATH", "HOME") if os.name != "nt" else (
@@ -25,6 +27,20 @@ def minimal_subprocess_env(home: Path, **extra: str) -> dict[str, str]:
         env["USERPROFILE"] = str(home)
     env.update(extra)
     return env
+
+
+def append_audit_lines(path: str, proc_id: int, count: int) -> None:
+    """Dopisuje `count` linii audytu. Cel `multiprocessing` (musi byc importowalny przy starcie `spawn`)."""
+    log = Path(path)
+    for i in range(count):
+        append_audit_line(log, {"proc": proc_id, "i": i, "pad": "x" * 80})
+
+
+def append_audit_line_signaled(path: str, started: str, finished: str) -> None:
+    """Sygnalizuje start, dopisuje jedna linie, sygnalizuje koniec. Do testu zamka miedzy procesami."""
+    Path(started).write_text("1", encoding="utf-8")
+    append_audit_line(Path(path), {"proc": 1, "i": 0, "pad": "x" * 40})
+    Path(finished).write_text("1", encoding="utf-8")
 
 
 def assert_private_file(path: Path) -> None:

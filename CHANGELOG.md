@@ -117,6 +117,16 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
 
 ### Security
 
+- `RunSQL` accepts only one parsed statement. DuckDB's own statement extractor rejects a second
+  statement hidden after a semicolon, a comment, odd casing or extra whitespace (`SELECT 1; DROP TABLE x`).
+  A semicolon or a blocked word inside a string literal, a quoted identifier or a comment is not a second
+  statement. `ATTACH`, `COPY`, `INSTALL`, `LOAD`, `PRAGMA` and `EXPORT` are still rejected, including
+  `PRAGMA`, which DuckDB rewrites into a `SELECT`.
+- Audit lines take an OS advisory lock as well as the in-process lock: `fcntl.flock` on the log on POSIX,
+  and `msvcrt.locking` on a one-byte sidecar on Windows (the C runtime cannot lock a byte of an empty file).
+  A second process (CLI next to the server, the scheduler) cannot interleave a line. The single-worker
+  startup check is unchanged.
+
 - OAuth refresh and revocation share a database grant lock, so disconnecting also revokes a pair issued
   by a concurrent refresh (P1-2).
 - Reusing a rotated refresh token revokes the entire grant and all its access and refresh tokens,
@@ -127,6 +137,12 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
 
 ### Fixed
 
+- Reports requested with `language=en` are English in Markdown, HTML and the human-readable JSON fields
+  (section headings, the verdict, practical takeaways, the template narrative, anomaly notes and the HTML
+  chrome). `language=pl` keeps the previous Polish wording. Amounts and percents follow the locale:
+  Polish stays `7 255,95` and `30,26 %`; English is `7,255.95` and `30.26%`. English date columns use
+  `1 Aug 2026`. The sales fixture still totals `7 255,95` from 13 of 15 rows in both locales.
+  The UKSC control-by-control report stays Polish: it is the statutory record, not the sales report.
 - The SSE job-stream test waits for observed status events before changing job state, so a slow consumer cannot skip the initial queued status.
 - Restore fails closed on pre-restore backup or service-stop failures, checks that API/web are stopped before replacing data, and validates restored SQLite integrity and foreign keys before any start. `--no-start` keeps services stopped; `--no-pre-backup` explicitly requires conservative quarantine. Backup names are unique and never overwrite an existing archive.
 - Deployment smoke checks require explicit feature expectations or matching direct API responses before

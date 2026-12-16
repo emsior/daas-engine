@@ -6,13 +6,14 @@ from typing import Any
 import pandas as pd
 
 from app.core.models import EcommerceMetrics
-from app.reporting.fmt import pct, pln, sanitize_floats
+from app.reporting.fmt import sanitize_floats
+from app.reporting.i18n import messages
 
 # Statusy liczone do przychodu/zysku (refund/cancel wykluczone z P&L, ale raportowane).
 REVENUE_STATUSES = {"completed", "pending"}
 
 
-def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
+def detect_anomalies(df: pd.DataFrame, *, language: str = "pl") -> list[dict[str, Any]]:
     """Wykrywanie anomalii:
     - NEGATIVE_PROFIT: zysk < 0
     - DEEP_DISCOUNT: rabat >= 25%
@@ -23,6 +24,7 @@ def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
     df = df[df["revenue"] >= 0]
     if df.empty:
         return []
+    msg = messages(language)
     out: list[dict[str, Any]] = []
     df = df.copy()
     df["margin_pct"] = df.apply(lambda r: 100 * r["profit"] / r["revenue"] if r["revenue"] else 0.0, axis=1)
@@ -36,9 +38,11 @@ def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
         })
 
     for _, r in df[df["profit"] < 0].iterrows():
-        add(r, "NEGATIVE_PROFIT", f"strata {pln(-r['profit'])} przy rabacie {pct(100 * r['discount'], 0)}")
+        add(r, "NEGATIVE_PROFIT", msg("note_loss", amount=msg.money(-r["profit"]),
+                                      discount=msg.pct(100 * r["discount"], 0)))
     for _, r in df[(df["discount"] >= 0.25) & (df["profit"] >= 0)].iterrows():
-        add(r, "DEEP_DISCOUNT", f"rabat {pct(100 * r['discount'], 0)} zjada marżę do {pct(r['margin_pct'])}")
+        add(r, "DEEP_DISCOUNT", msg("note_discount", discount=msg.pct(100 * r["discount"], 0),
+                                    margin=msg.pct(r["margin_pct"])))
 
     for _cat, g in df.groupby("category"):
         if len(g) < 3:
@@ -47,12 +51,14 @@ def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
         mad = (g["margin_pct"] - med).abs().median() or 1.0
         thr = med - 2 * mad
         for _, r in g[(g["margin_pct"] < thr) & (g["profit"] >= 0)].iterrows():
-            add(r, "MARGIN_OUTLIER", f"marża {pct(r['margin_pct'])} vs mediana kategorii {pct(med)}")
+            add(r, "MARGIN_OUTLIER", msg("note_margin", margin=msg.pct(r["margin_pct"]),
+                                         median=msg.pct(med)))
 
     q1, q3 = df["revenue"].quantile([0.25, 0.75])
     hi = q3 + 1.5 * (q3 - q1)
     for _, r in df[df["revenue"] > hi].iterrows():
-        add(r, "REVENUE_OUTLIER", f"przychód {pln(r['revenue'])} > próg {pln(hi)}")
+        add(r, "REVENUE_OUTLIER", msg("note_revenue", revenue=msg.money(r["revenue"]),
+                                      threshold=msg.money(hi)))
     return out
 
 
@@ -96,7 +102,7 @@ def weekly_breakdown(pnl: pd.DataFrame) -> tuple[list[dict[str, Any]], dict[str,
     return weekly, wow
 
 
-def transform_ecommerce(records: list[dict[str, Any]]) -> EcommerceMetrics:
+def transform_ecommerce(records: list[dict[str, Any]], *, language: str = "pl") -> EcommerceMetrics:
     df = pd.DataFrame(records)
     if df.empty:
         return EcommerceMetrics(
@@ -156,7 +162,7 @@ def transform_ecommerce(records: list[dict[str, Any]]) -> EcommerceMetrics:
         loss_orders_total=round(float(loss["profit"].sum()), 2),
         top_categories=sanitize_floats(by_cat.to_dict(orient="records")),
         top_products=sanitize_floats(by_prod.to_dict(orient="records")),
-        anomalies=sanitize_floats(detect_anomalies(pnl)),
+        anomalies=sanitize_floats(detect_anomalies(pnl, language=language)),
         weekly=sanitize_floats(weekly),
         wow=sanitize_floats(wow),
     )

@@ -1,8 +1,6 @@
-"""F2 (A04 S-04-02): lokalizacja raportu — przy jezyku `pl` tytul i naglowki tabel po polsku, przy `en` po angielsku.
+"""Lokalizacja raportu: `pl` zostawia polski tytul, naglowki i tresc; `en` jest po angielsku w calosci.
 
-Tresc sekcji (WNIOSEK, nazwy sekcji, PRAKTYCZNE WNIOSKI) jest juz po polsku i wspolna dla obu jezykow;
-i18n obejmuje TYLKO tytul raportu i naglowki kolumn tabel. Domyslnie `pl` (domyslne locale organizacji = `pl`);
-`en` dostaje angielski po przekazaniu language=org.locale przez runner (patrz flaga dowodcy w raporcie PR).
+Domyslnie `pl` (domyslne locale organizacji). `en` wymaga language=org.locale przez runner.
 """
 from __future__ import annotations
 
@@ -46,13 +44,13 @@ def test_report_title_pl_and_en():
     assert report_title("cs2_demo", "en") == "CS2 Performance Report"
 
 
-def test_headers_for_pl_translates_keys_en_keeps_them():
+def test_headers_for_pl_translates_keys_en_uses_english_labels():
     cols = ["week", "revenue", "profit", "margin_pct", "aov"]
     assert _headers_for(cols, "pl") == ["tydzień", "przychód", "zysk", "marża", "śr. wartość"]
-    # en: None = uzyj kluczy jako naglowkow (zachowanie sprzed F2)
-    assert _headers_for(cols, "en") is None
+    assert _headers_for(cols, "en") == ["week", "revenue", "profit", "margin", "avg. value"]
     # klucz spoza mapy zostaje bez tlumaczenia
     assert _headers_for(["run_id"], "pl") == ["run_id"]
+    assert _headers_for(["run_id"], "en") == ["run_id"]
 
 
 # --------------------------------------------------------------- markdown ecommerce
@@ -68,9 +66,11 @@ def test_ecommerce_markdown_pl_has_polish_title_and_table_headers():
 def test_ecommerce_markdown_en_keeps_english_title_and_table_headers():
     md = render_ecommerce_markdown(_payload(), transform_ecommerce(ROWS), language="en")
     assert md.startswith("# E-Commerce B2B Sales Report")
-    assert "| revenue | profit | margin_pct | aov |" in md
-    # polskie naglowki kolumn nie wchodza do wersji angielskiej
+    assert "| revenue | profit | margin | avg. value |" in md
+    assert "## VERDICT" in md and "## PRACTICAL TAKEAWAYS" in md
+    # polskie naglowki kolumn i sekcje nie wchodza do wersji angielskiej
     assert "| przychód | zysk |" not in md
+    assert "WNIOSEK" not in md and "PRAKTYCZNE" not in md
 
 
 # --------------------------------------------------------------- HTML przez write()
