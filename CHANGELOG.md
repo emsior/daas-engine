@@ -124,8 +124,12 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
   `PRAGMA`, which DuckDB rewrites into a `SELECT`.
 - Audit lines take an OS advisory lock as well as the in-process lock: `fcntl.flock` on the log on POSIX,
   and `msvcrt.locking` on a one-byte sidecar on Windows (the C runtime cannot lock a byte of an empty file).
-  A second process (CLI next to the server, the scheduler) cannot interleave a line. The single-worker
-  startup check is unchanged.
+  A second process (CLI next to the server, the scheduler) cannot interleave a line. If two Windows
+  processes create that sidecar together, the one that loses the first-byte write still waits for the lock
+  instead of failing the audit line. The single-worker startup check is unchanged. `RunSQL` also rejects a
+  blocked word inside a double-quoted identifier (`"pragma_version"`). A string literal is still not a
+  statement. The UKSC status report stays Polish end to end, including the narrative and the HTML chrome,
+  because it is the statutory record.
 
 - OAuth refresh and revocation share a database grant lock, so disconnecting also revokes a pair issued
   by a concurrent refresh (P1-2).

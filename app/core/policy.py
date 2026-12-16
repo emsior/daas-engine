@@ -122,13 +122,29 @@ def _unlock_os(fd: int) -> None:
     fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+def _seed_windows_lock_byte(fd: int) -> None:
+    """Zapewnia 1 bajt w pliku zamka, zanim `msvcrt` zablokuje ten bajt.
+
+    Dwa procesy moga zobaczyc pusty plik naraz. Ten, ktory zdazy zapisac bajt i
+    go zablokowac, sprawia, ze drugi `write` dostaje blad zamka. To nie jest
+    porazka inicjalizacji: bajt juz jest, a pozniejsze `_lock_os` zaczeka.
+    """
+    if os.fstat(fd).st_size >= 1:
+        return
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, b"\0")
+    except OSError:
+        if os.fstat(fd).st_size < 1:
+            raise
+
+
 def _lock_windows_sidecar(audit_log: Path) -> int:
     """Tworzy 1-bajtowy plik zamka i blokuje jego pierwszy bajt. Zwraca deskryptor."""
     target = audit_os_lock_file(audit_log)
     fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        if os.fstat(fd).st_size < 1:
-            os.write(fd, b"\0")
+        _seed_windows_lock_byte(fd)
         _lock_os(fd)
     except Exception:
         os.close(fd)
@@ -208,8 +224,16 @@ class ReadFile(BaseModel):
 _BANNED_SQL_WORDS: frozenset[str] = frozenset({"attach", "copy", "install", "load", "pragma", "export"})
 
 
+def _word_is_banned(word: str) -> bool:
+    folded = word.lower()
+    return folded in _BANNED_SQL_WORDS or folded.startswith("pragma")
+
+
 def _banned_sql_word(sql: str) -> str | None:
-    """Pierwsze zakazane slowo poza lancuchami, identyfikatorami w cudzyslowie i komentarzami."""
+    """Pierwsze zakazane slowo poza lancuchami i komentarzami.
+
+    Identyfikator w podwojnym cudzyslowie jest skanowany. Literał w apostrofach nie jest.
+    """
     i = 0
     n = len(sql)
     while i < n:
@@ -239,24 +263,42 @@ def _banned_sql_word(sql: str) -> str | None:
                 continue
             i += 1
             continue
-        if c in {"'", '"'}:
+        if c == "'":
             i += 1
             while i < n:
-                if sql[i] == c:
-                    if i + 1 < n and sql[i + 1] == c:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
                         i += 2
                         continue
                     i += 1
                     break
                 i += 1
             continue
+        if c == '"':
+            i += 1
+            while i < n:
+                if sql[i] == '"':
+                    if i + 1 < n and sql[i + 1] == '"':
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                if sql[i].isalpha() or sql[i] == "_":
+                    j = i + 1
+                    while j < n and (sql[j].isalnum() or sql[j] == "_"):
+                        j += 1
+                    if _word_is_banned(sql[i:j]):
+                        return sql[i:j].lower()
+                    i = j
+                    continue
+                i += 1
+            continue
         if c.isalpha() or c == "_":
             j = i + 1
             while j < n and (sql[j].isalnum() or sql[j] == "_"):
                 j += 1
-            word = sql[i:j].lower()
-            if word in _BANNED_SQL_WORDS or word.startswith("pragma"):
-                return word
+            if _word_is_banned(sql[i:j]):
+                return sql[i:j].lower()
             i = j
             continue
         i += 1

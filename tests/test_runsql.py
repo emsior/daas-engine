@@ -17,6 +17,8 @@ _ALLOWED = (
     "SELECT $$copy$$",
     "WITH x AS (SELECT 1) SELECT * FROM x",
     "SELECT attachment FROM t",
+    'SELECT "attachment" FROM t',
+    "SELECT 'pragma_version'",
 )
 
 _REJECTED = (
@@ -40,6 +42,7 @@ _REJECTED = (
     "EXPLAIN SELECT 1",
     "SELECT load FROM t",
     "SELECT * FROM pragma_version()",
+    'SELECT * FROM "pragma_version"()',
 )
 
 

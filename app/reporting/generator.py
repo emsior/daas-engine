@@ -64,6 +64,10 @@ class ReportGenerator:
         html_path = self.reports_dir / f"{base}.html"
 
         language = messages(language).language
+        # Raport UKSC jest zapisem ustawowym po polsku (naglowki, etykiety kontroli).
+        # Jezyk organizacji nie miesza angielskiego streszczenia i chromu HTML z polskim cialem.
+        if isinstance(metrics, UkscMetrics):
+            language = "pl"
         narrative, narrative_source = build_narrative(
             pipeline, metrics, client_name, api_key=self.llm_api_key, language=language)
 

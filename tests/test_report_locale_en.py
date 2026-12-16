@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from app.core.models import DataStatus
+from app.core.models import DataStatus, UkscMetrics
 from app.reporting.generator import ReportGenerator
 from app.reporting.safe import md_text
 from app.sources.csv_mapper import map_dataframe, read_client_csv
@@ -93,6 +93,22 @@ def test_english_report_has_no_polish_ui_in_md_json_or_html(tmp_path):
     for token in _POLISH_UI:
         assert token not in ui, token
     assert not re.search(r"\d \d{3},\d{2}", ui)
+
+
+def test_uksc_report_stays_polish_when_the_requested_language_is_english(tmp_path):
+    metrics = UkscMetrics(
+        host="host-1", collected_at_utc=datetime(2026, 8, 16, 7, 0), is_admin_run=True,
+        checks_total=2, passed=1, failed=1, warned=0, manual=0, na_no_admin=0, errors=0,
+        coverage_pct=100.0, pass_pct=50.0, by_article=[], failed_controls=[], manual_controls=[])
+    report = ReportGenerator(tmp_path / "uksc").write(
+        "uksc_evidence", "abcdef0123456789", DataStatus.MOCK_DATA, metrics, "fixture", 2,
+        datetime(2026, 8, 16, 7, 0), language="en")
+    md = report.md.read_text(encoding="utf-8")
+    html = report.html.read_text(encoding="utf-8")
+    assert md.startswith("# Raport statusu UKSC")
+    assert "Stacja host-1" in md and "Host host-1" not in md
+    assert '<html lang="pl">' in html and "Streszczenie" in html
+    assert "Summary" not in html and "generated " not in html
 
 
 def test_polish_fixture_report_keeps_the_existing_sentences(tmp_path):
