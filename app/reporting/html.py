@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 
+from app.reporting.i18n import messages
 from app.reporting.narrative import source_label
 from app.reporting.safe import render_markdown
 
@@ -35,26 +36,28 @@ ul { padding-left:20px; } li { margin:4px 0; }
 
 
 def render_html(md_text: str, *, title: str, data_status: str, narrative: str | None,
-                narrative_source: str | None, client_name: str | None = None) -> str:
+                narrative_source: str | None, client_name: str | None = None,
+                language: str = "pl") -> str:
+    msg = messages(language)
     body = render_markdown(md_text)
     badge_cls = {"LIVE_DATA": "b-live", "MOCK_DATA": "b-mock"}.get(data_status, "b-blocked")
     summary_html = ""
     if narrative:
-        src_text = (source_label(narrative_source) if narrative_source == "LLM"
-                    else f"źródło streszczenia: {narrative_source or 'TEMPLATE'}")
+        src_text = (source_label(narrative_source, msg.language) if narrative_source == "LLM"
+                    else msg("summary_source", source=narrative_source or "TEMPLATE"))
         summary_html = (
-            f'<div class="summary"><strong>Streszczenie</strong><br>{html.escape(narrative)}'
-            f'<div class="src">{html.escape(src_text)} · liczby pochodzą wyłącznie z policzonych metryk</div></div>'
+            f'<div class="summary"><strong>{html.escape(msg("summary_title"))}</strong><br>{html.escape(narrative)}'
+            f'<div class="src">{html.escape(src_text)} · {html.escape(msg("summary_numbers"))}</div></div>'
         )
     head = (
         f'<div class="meta">{html.escape(client_name) + " · " if client_name else ""}'
         f'<span class="badge {badge_cls}">{html.escape(data_status)}</span> · '
-        f'wygenerowano {datetime.utcnow().strftime("%Y-%m-%d %H:%M")} UTC</div>'
+        f'{html.escape(msg("html_generated", stamp=msg.html_stamp(datetime.utcnow())))}</div>'
     )
     return (
-        "<!doctype html><html lang=\"pl\"><head><meta charset=\"utf-8\">"
+        f"<!doctype html><html lang=\"{msg.language}\"><head><meta charset=\"utf-8\">"
         f"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{html.escape(title)}</title>"
         f"<style>{CSS}</style></head><body><div class=\"wrap\"><div class=\"card\">{head}{summary_html}{body}</div>"
-        "<div class=\"foot\">DaaS Engine · raport wygenerowany automatycznie · liczby z DuckDB, narracja opisowa</div>"
+        f"<div class=\"foot\">{html.escape(msg('html_footer'))}</div>"
         "</div></body></html>"
     )

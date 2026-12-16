@@ -109,8 +109,9 @@ class PipelineRunner:
             if pipeline == "cs2_demo":
                 src, metrics, records = self._run_cs2(run_id, request.force_mock)
             elif pipeline == "ecommerce_demo":
-                src, metrics, records = self._run_ecommerce(run_id, request.force_mock, request.source_path,
-                                                            period=(request.period_from, request.period_to))
+                src, metrics, records = self._run_ecommerce(
+                    run_id, request.force_mock, request.source_path,
+                    period=(request.period_from, request.period_to), language=request.language)
             elif pipeline == "uksc_evidence":
                 src, metrics, records = self._run_uksc(run_id, request.force_mock, request.source_path,
                                                        request.client_name)
@@ -172,14 +173,15 @@ class PipelineRunner:
         return src, transform_cs2(src.records), n
 
     def _run_ecommerce(self, run_id: str, force_mock: bool, source_path: str | None = None,
-                       period: tuple[date | None, date | None] = (None, None)) -> tuple[SourceResult, Any, int]:
+                       period: tuple[date | None, date | None] = (None, None),
+                       language: str = "pl") -> tuple[SourceResult, Any, int]:
         src = EcommerceSource(self.settings).fetch(force_mock=force_mock, source_path=source_path)
         if period != (None, None):
             # zakres zamowiony przez klienta: filtr PRZED zapisem i metrykami (raport, DuckDB i zakres runu
             # widza te same rekordy); zero rekordow po filtrze = istniejaca sciezka `no_records`
             src = _filter_period(src, *period)
         n = self.db.write_ecommerce_orders(run_id, src.records, src.data_status.value)
-        return src, transform_ecommerce(src.records), n
+        return src, transform_ecommerce(src.records, language=language), n
 
     def _run_uksc(self, run_id: str, force_mock: bool, source_path: str | None,
                   client_name: str | None) -> tuple[SourceResult, Any, int]:

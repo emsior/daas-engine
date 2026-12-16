@@ -1,7 +1,8 @@
-"""Formatowanie liczb w raportach (konwencja PL) i sanityzacja wartosci nieskonczonych.
+"""Formatowanie liczb w raportach i sanityzacja wartosci nieskonczonych.
 
-Jedno zrodlo prawdy dla generatora, narracji i transformacji: `7 255,95` (zwykla spacja jako separator tysiecy,
-przecinek dziesietny), brak "-0,00", brak `nan`/`inf` w tekscie i w JSON.
+PL (domyslnie, bez zmian wzgledem dotychczasowych raportow): `7 255,95` (zwykla spacja jako separator
+tysiecy, przecinek dziesietny), procent `99,59 %`. EN: `7,255.95`, procent `99.59%`. Brak "-0,00",
+brak `nan`/`inf` w tekscie i w JSON.
 """
 from __future__ import annotations
 
@@ -9,17 +10,29 @@ import math
 from typing import Any
 
 
-def pln(x: float | int | None) -> str:
-    """Format PL: `7 255,95`. `None` -> `—`; NaN/inf -> `n/d`; wartosci zaokraglajace sie do zera -> `0,00`."""
+def missing_label(language: str = "pl") -> str:
+    """Brak wartosci: PL `n/d`, EN `n/a`. `None` w kwocie to osobno `—` (nie jest slowem)."""
+    return "n/a" if language == "en" else "n/d"
+
+
+def _fixed(value: float, nd: int, signed: bool = False, language: str = "pl") -> str:
+    value = round(value, nd)
+    if value == 0:
+        value = 0.0
+    text = f"{value:+,.{nd}f}" if signed and value != 0 else f"{value:,.{nd}f}"
+    if language == "en":
+        return text
+    return text.replace(",", " ").replace(".", ",")
+
+
+def pln(x: float | int | None, *, language: str = "pl") -> str:
+    """Kwota. PL: `7 255,95`. EN: `7,255.95`. `None` -> `—`; NaN/inf -> `n/d` albo `n/a`."""
     if x is None:
         return "—"
     value = float(x)
     if not math.isfinite(value):
-        return "n/d"
-    value = round(value, 2)
-    if value == 0:                      # takze -0.0 i -0.004
-        value = 0.0
-    return f"{value:,.2f}".replace(",", " ").replace(".", ",")
+        return missing_label(language)
+    return _fixed(value, 2, language=language)
 
 
 def sanitize_floats(node: Any) -> Any:
@@ -33,23 +46,16 @@ def sanitize_floats(node: Any) -> Any:
     return node
 
 
-def _fixed(value: float, nd: int, signed: bool = False) -> str:
-    value = round(value, nd)
-    if value == 0:
-        value = 0.0
-    text = f"{value:+,.{nd}f}" if signed and value != 0 else f"{value:,.{nd}f}"
-    return text.replace(",", " ").replace(".", ",")
-
-
-def pct(x: float | int | None, nd: int = 1, *, signed: bool = False) -> str:
-    """Procent w konwencji PL: `99,59 %` (przecinek, spacja przed znakiem). `None`/NaN/inf -> `n/d`."""
+def pct(x: float | int | None, nd: int = 1, *, signed: bool = False, language: str = "pl") -> str:
+    """Procent. PL: `99,59 %` (przecinek, spacja przed znakiem). EN: `99.59%`. `None`/NaN/inf -> `n/d` albo `n/a`."""
     if x is None or not math.isfinite(float(x)):
-        return "n/d"
-    return f"{_fixed(float(x), nd, signed)} %"
+        return missing_label(language)
+    body = _fixed(float(x), nd, signed, language)
+    return f"{body}%" if language == "en" else f"{body} %"
 
 
-def pp(x: float | int | None, nd: int = 1) -> str:
-    """Punkty procentowe ze znakiem: `+1,2 pp`. `None`/NaN/inf -> `n/d`."""
+def pp(x: float | int | None, nd: int = 1, *, language: str = "pl") -> str:
+    """Punkty procentowe ze znakiem. PL: `+1,2 pp`. EN: `+1.2 pp`. `None`/NaN/inf -> `n/d` albo `n/a`."""
     if x is None or not math.isfinite(float(x)):
-        return "n/d"
-    return f"{_fixed(float(x), nd, True)} pp"
+        return missing_label(language)
+    return f"{_fixed(float(x), nd, True, language)} pp"

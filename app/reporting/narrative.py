@@ -19,48 +19,46 @@ from typing import Any
 import httpx
 
 from app.core.models import CS2Metrics, EcommerceMetrics, UkscMetrics
-from app.reporting.fmt import pct, pln
+from app.reporting.fmt import pln
+from app.reporting.i18n import messages
 
 log = logging.getLogger(__name__)
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 DEFAULT_MODEL = os.getenv("NARRATIVE_MODEL", "claude-sonnet-4-5")
 
-SYSTEM_PROMPT = (
-    "Jesteś analitykiem biznesowym. Dostajesz JSON z policzonymi metrykami. "
-    "Napisz streszczenie wykonawcze po polsku: 3-5 zdań, rzeczowo, bez marketingu, bez nagłówków. "
-    "ZASADA BEZWZGLĘDNA: każda liczba w tekście musi pochodzić wprost z JSON — nie licz nic sam, "
-    "nie zaokrąglaj inaczej niż w danych, nie wymyślaj wartości. Jeśli czegoś nie ma w JSON, nie wspominaj o tym. "
-    "Zakończ jednym zdaniem z najważniejszą rekomendacją."
-)
+#: Prompt PL zostaje stala (dotychczasowy tekst). EN jest w katalogu `llm_system`.
+SYSTEM_PROMPT = messages("pl")("llm_system")
 
 
-#: Adnotacja w raporcie, gdy streszczenie pochodzi od modelu.
-LLM_ANNOTATION = "streszczenie wygenerowane przez model"
+#: Adnotacja w raporcie, gdy streszczenie pochodzi od modelu (PL; UKSC cytuje te stala).
+LLM_ANNOTATION = messages("pl")("llm_annotation")
 
 #: Klucze, ktore nigdy nie opuszczaja serwera w payloadzie do LLM (identyfikatory i dane osobowe/handlowe).
 _NEVER_SEND = frozenset({"order_id", "product", "client_name", "host", "package_sha256"})
 
 
-def source_label(source: str | None) -> str:
+def source_label(source: str | None, language: str = "pl") -> str:
     """Etykieta zrodla streszczenia do raportu (Markdown/HTML)."""
+    msg = messages(language)
     if source == "LLM":
-        return f"{LLM_ANNOTATION} (LLM)"
-    return "streszczenie: TEMPLATE"
+        return f"{msg('llm_annotation')} (LLM)"
+    return msg("template_annotation")
 
 
 def build_narrative(pipeline: str, metrics: Any, client_name: str | None = None, *,
-                    api_key: str | None = None) -> tuple[str, str]:
+                    api_key: str | None = None, language: str = "pl") -> tuple[str, str]:
     """Zwraca (tekst, źródło) gdzie źródło ∈ {"LLM", "TEMPLATE"}.
 
     `api_key=None` (domyslnie) oznacza szablon i brak jakiegokolwiek ruchu sieciowego.
+    `language` wybiera katalog (`pl` domyslnie, `en` po angielsku).
     """
     if api_key:
         try:
-            return _llm_narrative(api_key, pipeline, metrics), "LLM"
+            return _llm_narrative(api_key, pipeline, metrics, language), "LLM"
         except Exception as exc:  # noqa: BLE001
             log.warning("LLM narrative failed (%s: %s) -> template", type(exc).__name__, exc)
-    return template_narrative(pipeline, metrics, client_name), "TEMPLATE"
+    return template_narrative(pipeline, metrics, client_name, language=language), "TEMPLATE"
 
 
 # ----------------------------------------------------------------------
@@ -85,11 +83,11 @@ def _compact(metrics: Any) -> dict[str, Any]:
     return _strip(out)
 
 
-def _llm_narrative(api_key: str, pipeline: str, metrics: Any) -> str:
+def _llm_narrative(api_key: str, pipeline: str, metrics: Any, language: str = "pl") -> str:
     payload = {
         "model": DEFAULT_MODEL,
         "max_tokens": 400,
-        "system": SYSTEM_PROMPT,
+        "system": messages(language)("llm_system"),
         "messages": [{
             "role": "user",
             "content": f"pipeline: {pipeline}\n\nJSON:\n"
@@ -110,63 +108,78 @@ def _pln(x: float) -> str:
     return pln(x)
 
 
-def template_narrative(pipeline: str, metrics: Any, client_name: str | None = None) -> str:
-    who = f" dla {client_name}" if client_name else ""
+def template_narrative(pipeline: str, metrics: Any, client_name: str | None = None, *,
+                       language: str = "pl") -> str:
+    msg = messages(language)
     if isinstance(metrics, CS2Metrics):
-        m = metrics
-        if m.matches == 0:
-            return "Brak meczów w analizowanym oknie — streszczenie niedostępne."
-        trend = {"UP": "rośnie", "DOWN": "spada", "FLAT": "jest stabilny"}[m.form_trend]
-        s = (f"W analizowanym oknie rozegrano {m.matches} meczów (bilans {m.wins}-{m.losses}-{m.ties}, "
-             f"win rate {m.win_rate}%). K/D wyniosło {m.kd_ratio} przy średnim ratingu {m.avg_rating} i ADR {m.avg_adr}; "
-             f"HS% na poziomie {m.hs_pct}%. Form score to {m.form_score}/100, a trend ratingu {trend}.")
-        if m.best_map and m.worst_map and m.best_map != m.worst_map:
-            s += f" Najlepsza mapa to {m.best_map}, najsłabsza {m.worst_map}."
-        s += (f" Rekomendacja: {'utrzymać obecny rytm gry' if m.form_trend != 'DOWN' else 'skrócić sesje i wrócić do treningu aimu'}"
-              f"{f' oraz banować {m.worst_map} w veto' if m.worst_map and m.worst_map != m.best_map else ''}.")
-        return s
-
+        return _cs2_narrative(metrics, msg)
     if isinstance(metrics, EcommerceMetrics):
-        m = metrics
-        if m.orders_total == 0:
-            return "Brak zamówień w analizowanym pliku — streszczenie niedostępne."
-        s = (f"Raport{who} obejmuje {m.orders_total} zamówień ({m.orders_completed} zrealizowanych, "
-             f"{m.orders_refunded} zwrotów, {m.orders_cancelled} anulowanych). Przychód wyniósł {_pln(m.revenue_total)} "
-             f"przy koszcie {_pln(m.cost_total)}, co daje zysk {_pln(m.profit_total)} i marżę {pct(m.margin_pct, 2)}. "
-             f"Średnia wartość zamówienia to {'n/d' if m.avg_order_value is None else _pln(m.avg_order_value)}, średni rabat {pct(m.avg_discount_pct, 2)}.")
-        if m.loss_orders_count:
-            s += (f" Wykryto {m.loss_orders_count} zamówień stratnych o łącznym wyniku {_pln(m.loss_orders_total)} — "
-                  f"to pierwszy obszar do naprawy.")
-        if m.wow:
-            w = m.wow
-            dr = w["revenue_delta_pct"]
-            kier = "wzrósł" if (dr or 0) > 0 else "spadł" if (dr or 0) < 0 else "nie zmienił się"
-            s += (f" Tydzień {w['week']} vs {w['prev_week']}: przychód {kier}"
-                  f"{f' o {pct(abs(dr))}' if dr else ''}, marża {pct(w['margin_prev'])} → {pct(w['margin_pct'])}"
-                  f"{' (ostatni tydzień niepełny)' if w.get('partial_week') else ''}.")
-        if m.top_categories:
-            top = m.top_categories[0]
-            s += (f" Największą kategorią jest {top['category']} ({pct(top['revenue_share_pct'])} przychodu, "
-                  f"marża {pct(top['margin_pct'])}).")
-        rec = ("ograniczyć rabaty na produktach, które generują straty" if m.loss_orders_count
-               else "utrzymać politykę cenową i monitorować marżę tydzień do tygodnia")
-        s += f" Rekomendacja: {rec}."
-        return s
-
+        return _ecommerce_narrative(metrics, client_name, msg)
     if isinstance(metrics, UkscMetrics):
-        m = metrics
-        s = (f"Stacja {m.host}: {m.checks_total} kontroli technicznych, z czego {m.passed + m.failed + m.warned} "
-             f"udokumentowanych automatycznie ({m.coverage_pct}% pokrycia), {m.manual} wymaga poświadczenia dokumentem")
-        if m.na_no_admin:
-            s += f", {m.na_no_admin} nie zebrano (collector bez uprawnień administratora)"
-        s += f". Wynik kontroli automatycznych: {m.passed} PASS, {m.failed} FAIL, {m.warned} WARN ({m.pass_pct}% PASS)."
-        if m.failed_controls:
-            ids = ", ".join(str(c["control_id"]) for c in m.failed_controls[:5])
-            s += f" Do naprawy w pierwszej kolejności: {ids}."
-        if m.diff_vs_previous:
-            d = m.diff_vs_previous
-            s += f" Względem poprzedniego runu: poprawione {len(d['improved'])}, regresje {len(d['regressed'])}."
-        s += " Raport dokumentuje stan techniczny stacji (zapis wg art. 10 UKSC); nie zastępuje oceny prawnej SZBI."
-        return s
+        return _uksc_narrative(metrics, msg)
+    return msg("nar_unknown")
 
-    return "Streszczenie niedostępne dla tego typu metryk."
+
+def _cs2_narrative(m: CS2Metrics, msg: Any) -> str:
+    if m.matches == 0:
+        return msg("nar_cs2_empty")
+    trend = {"UP": msg("trend_up"), "DOWN": msg("trend_down"), "FLAT": msg("trend_flat")}[m.form_trend]
+    s = msg("nar_cs2_open", matches=m.matches, wins=m.wins, losses=m.losses, ties=m.ties,
+            win_rate=m.win_rate, kd=m.kd_ratio, rating=m.avg_rating, adr=m.avg_adr, hs=m.hs_pct,
+            form=m.form_score, trend=trend)
+    if m.best_map and m.worst_map and m.best_map != m.worst_map:
+        s += msg("nar_cs2_maps", best=m.best_map, worst=m.worst_map)
+    ban = ""
+    if m.worst_map and m.worst_map != m.best_map:
+        ban = msg("nar_cs2_ban", map=m.worst_map)
+    rec = msg("nar_cs2_keep") if m.form_trend != "DOWN" else msg("nar_cs2_train")
+    return s + msg("nar_cs2_rec", rec=rec, ban=ban)
+
+
+def _ecommerce_narrative(m: EcommerceMetrics, client_name: str | None, msg: Any) -> str:
+    if m.orders_total == 0:
+        return msg("nar_ecom_empty")
+    who = msg("nar_ecom_who", name=client_name) if client_name else ""
+    aov = msg.missing() if m.avg_order_value is None else msg.money(m.avg_order_value)
+    s = msg("nar_ecom_open", who=who, orders=m.orders_total, completed=m.orders_completed,
+            refunded=m.orders_refunded, cancelled=m.orders_cancelled, revenue=msg.money(m.revenue_total),
+            cost=msg.money(m.cost_total), profit=msg.money(m.profit_total), margin=msg.pct(m.margin_pct, 2),
+            aov=aov, discount=msg.pct(m.avg_discount_pct, 2))
+    if m.loss_orders_count:
+        s += msg("nar_ecom_loss", n=m.loss_orders_count, total=msg.money(m.loss_orders_total))
+    if m.wow:
+        w = m.wow
+        dr = w["revenue_delta_pct"]
+        if (dr or 0) > 0:
+            direction = msg("nar_up")
+        elif (dr or 0) < 0:
+            direction = msg("nar_down")
+        else:
+            direction = msg("nar_flat")
+        # `if dr` jak dotychczas: 0 i None nie dopisuja "o N %".
+        delta = msg("nar_by", amount=msg.pct(abs(dr))) if dr else ""
+        partial = msg("nar_partial_week") if w.get("partial_week") else ""
+        s += msg("nar_ecom_wow", week=w["week"], prev=w["prev_week"], direction=direction, delta=delta,
+                 margin_prev=msg.pct(w["margin_prev"]), margin=msg.pct(w["margin_pct"]), partial=partial)
+    if m.top_categories:
+        top = m.top_categories[0]
+        s += msg("nar_ecom_top", category=top["category"], share=msg.pct(top["revenue_share_pct"]),
+                 margin=msg.pct(top["margin_pct"]))
+    rec = msg("nar_ecom_rec_loss") if m.loss_orders_count else msg("nar_ecom_rec_ok")
+    return s + msg("nar_ecom_rec", rec=rec)
+
+
+def _uksc_narrative(m: UkscMetrics, msg: Any) -> str:
+    documented = m.passed + m.failed + m.warned
+    s = msg("nar_uksc_open", host=m.host, checks=m.checks_total, documented=documented,
+            coverage=m.coverage_pct, manual=m.manual)
+    if m.na_no_admin:
+        s += msg("nar_uksc_no_admin", n=m.na_no_admin)
+    s += msg("nar_uksc_result", passed=m.passed, failed=m.failed, warned=m.warned, pass_pct=m.pass_pct)
+    if m.failed_controls:
+        ids = ", ".join(str(c["control_id"]) for c in m.failed_controls[:5])
+        s += msg("nar_uksc_fix", ids=ids)
+    if m.diff_vs_previous:
+        d = m.diff_vs_previous
+        s += msg("nar_uksc_diff", improved=len(d["improved"]), regressed=len(d["regressed"]))
+    return s + msg("nar_uksc_close")
