@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 
 from app.core.models import DataStatus, EcommerceOrder
+from app.reporting.fmt import loss_orders_pl
 from app.reporting.generator import ReportGenerator, render_ecommerce_markdown
-from app.reporting.narrative import template_narrative
+from app.reporting.narrative import basis_notes, template_narrative
+from app.reporting.safe import md_text
 from app.sources.csv_mapper import AmbiguousImportError, map_dataframe, read_client_csv
 from app.transforms.ecommerce_transform import transform_ecommerce
 
@@ -201,8 +203,9 @@ def test_losses_are_listed_for_review_without_discount_advice(tmp_path):
     text = template_narrative("ecommerce_demo", m)
     for body in (md, text):
         assert "Zablokuj" not in body and "ograniczyć rabaty" not in body and "floor marży" not in body
-        assert "Do sprawdzenia: 3 zamówień stratnych" in body and "nie dowodzi przyczyny" in body
-        assert "-200,00" in body or "−200,00" in body
+        assert "3 zamówienia stratne" in body and "-200,00" in body
+    assert "Do sprawdzenia: 3 zamówienia stratne" in md and "nie dowodzi przyczyny" in md
+    assert "do sprawdzenia" in text and "bez wniosku o przyczynie" in text   # streszczenie odsyła do podstawy
 
 
 def test_single_loss_is_review_only(tmp_path):
@@ -592,3 +595,101 @@ def test_file_without_status_column_is_conditional(tmp_path):
     header = "Nr zamówienia;Data sprzedaży;Wartość brutto;Koszt zakupu"
     m = transform_ecommerce(_load(tmp_path, ["S-1;03.08.2026;100,00 zł;50,00 zł"], header=header)[0])
     assert "**WYNIK WARUNKOWY (brak potwierdzenia realizacji) — MARŻA ZDROWA**" in render_ecommerce_markdown(_payload(), m)
+
+
+# ---------------------------------------------------------------------------
+# Odbiór Codexa DAAS-PPC-17 (17.12.2026): fakty z pliku bez porad, których dane nie uzasadniają,
+# liczby zamówień, które się sumują, polskie etykiety i jeden opis ograniczeń na stronę
+# ---------------------------------------------------------------------------
+def test_demo_distinguishes_observations_from_advice_and_scheduling():
+    """Test z paczki odbiorczej Codexa (przeniesiony bez zmian w asercjach) + fakty, które zostają."""
+    report = render_ecommerce_markdown(_payload(), _fixture_metrics())
+    summary = template_narrative("ecommerce_demo", _fixture_metrics())
+    assert "zrealizowane 12, oczekujące 1, zwroty 1, anulowane 1" in summary
+    assert "2 zamówienia stratne" in summary and "2 zamówienia stratne" in report
+    assert r"DEEP\_DISCOUNT" in report and "44,5 %" in report
+    assert "199,00" in report and "Brak podstawy do wniosków i alertów" in report
+    for claim in ("zjada marżę", "dywersyfikuj ofertę", "zabezpiecz dostawcę",
+                  "najtańszy do naprawienia", "porówna się automatycznie", "poniedziałek 07:00"):
+        assert claim not in report.casefold()
+    m = _fixture_metrics()
+    assert all(" oraz marża " in a["note"] for a in m.anomalies if a["type"] == "DEEP_DISCOUNT")
+    assert f"**{m.top_categories[0]['category']}** = 44,5 % przychodu w analizowanym pliku." in report
+    assert "- Liczba zwrotów w pliku wynosi 1. Raport nie ustala ich przyczyn." in report
+    assert "koncentracja ryzyka" not in report and "sprawdź opis/foto" not in report
+
+
+def _count_row(md: str) -> tuple[list[str], list[int]]:
+    row = next(line for line in md.splitlines() if line.startswith("| Zrealizowane / oczekujące"))
+    label, value = [c.strip() for c in row.strip("|").split("|")]
+    return label.split(" / "), [int(v) for v in value.split(" / ")]
+
+
+@pytest.mark.parametrize("case", ["fixture", "unknown_status", "no_status_column"])
+def test_order_count_row_adds_up_to_all_orders_in_polish(tmp_path, case):
+    if case == "fixture":
+        m = _fixture_metrics()
+    elif case == "unknown_status":
+        m = transform_ecommerce(_load(tmp_path, [
+            "Z-1;03.08.2026;Towar A;Inne;1;100,00 zł;60,00 zł;;0%;Zrealizowane",
+            "Z-2;03.08.2026;Towar B;Inne;1;500,00 zł;60,00 zł;;0%;W kompletacji u kuriera",
+        ])[0])
+    else:
+        m = transform_ecommerce(_load(tmp_path, ["S-1;03.08.2026;100,00 zł;50,00 zł"],
+                                      header="Nr zamówienia;Data sprzedaży;Wartość brutto;Koszt zakupu")[0])
+    md = render_ecommerce_markdown(_payload(), m)
+    assert "Completed / refunded / cancelled" not in md
+    labels, counts = _count_row(md)
+    assert labels[:4] == ["Zrealizowane", "oczekujące", "zwroty", "anulowane"]
+    assert sum(counts) == m.orders_total
+    if case == "fixture":
+        assert counts == [12, 1, 1, 1]
+    if case == "unknown_status":
+        assert labels[4:] == ["nierozpoznany status"] and counts[4:] == [1]
+    if case == "no_status_column":
+        assert labels[4:] == ["bez statusu w pliku"] and counts[4:] == [1]
+
+
+def test_week_coverage_is_polish_in_report_and_a_code_in_json():
+    m = _fixture_metrics()
+    assert {w["coverage"] for w in m.weekly} == {"unknown"}
+    md = render_ecommerce_markdown(_payload(), m)
+    weekly = md.split("## Tydzień do tygodnia")[1].split("## Top kategorie")[0]
+    assert "| nieznane |" in weekly and "unknown" not in weekly
+    confirmed = _fixture_metrics(export=(date(2026, 11, 2), date(2026, 11, 29)))
+    labels = {w["coverage"] for w in confirmed.weekly}
+    assert labels <= {"full", "partial"}
+    weekly = render_ecommerce_markdown(_payload(), confirmed).split("## Tydzień do tygodnia")[1]
+    assert "| pełne |" in weekly or "| częściowe |" in weekly
+    assert "| full |" not in weekly and "| partial |" not in weekly
+
+
+def test_each_basis_note_appears_once_on_the_page():
+    m = _fixture_metrics()
+    notes = basis_notes(m)
+    assert len(notes) >= 2
+    payload = {**_payload(), "narrative": template_narrative("ecommerce_demo", m)}
+    md = render_ecommerce_markdown(payload, m)
+    for note in notes:
+        assert md.count(md_text(note)) == 1, note
+    assert "Podstawa wniosków" in payload["narrative"]          # streszczenie odsyła, nie powtarza
+
+
+@pytest.mark.parametrize("n, phrase", [(1, "1 zamówienie stratne"), (2, "2 zamówienia stratne"),
+                                       (4, "4 zamówienia stratne"), (5, "5 zamówień stratnych"),
+                                       (12, "12 zamówień stratnych"), (22, "22 zamówienia stratne")])
+def test_loss_order_count_uses_polish_plural(n, phrase):
+    assert loss_orders_pl(n) == phrase
+
+
+def test_records_without_origin_markers_recover_cost_or_profit():
+    """Rekordy spoza mappera (fixture, Apify): pusty koszt przy podanym zysku nie jest kosztem 0."""
+    base = {"date": "2026-08-03", "product": "T", "category": "Inne", "quantity": 1, "discount": 0.0,
+            "status": "completed"}
+    m = transform_ecommerce([{**base, "order_id": "A", "revenue": 100.0, "cost": None, "profit": 30.0},
+                             {**base, "order_id": "B", "revenue": 100.0, "cost": 60.0, "profit": None}])
+    assert m.cost_total == pytest.approx(130.0) and m.profit_total == pytest.approx(70.0)
+    assert m.margin_pct == pytest.approx(35.0)
+    assert m.rows_cost_derived_from_profit == 1 and m.rows_cost_missing == 0
+    none = transform_ecommerce([{**base, "order_id": "C", "revenue": 100.0, "cost": None, "profit": None}])
+    assert none.profit_total is None and none.rows_cost_missing == 1

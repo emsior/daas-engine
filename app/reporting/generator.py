@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.models import CS2Metrics, DataStatus, EcommerceMetrics, UkscMetrics
-from app.reporting.fmt import pct, pln, pp, sanitize_floats
+from app.reporting.fmt import loss_orders_pl, pct, pln, pp, sanitize_floats
 from app.reporting.html import render_html
 from app.reporting.narrative import basis_notes, build_narrative, source_label
 from app.reporting.safe import md_text
@@ -271,6 +271,29 @@ def _basis_section(m: EcommerceMetrics) -> str:
     return s + "\n"
 
 
+#: Pokrycie tygodnia (kod w JSON: full / partial / unknown) — etykieta w raporcie PL.
+_COVERAGE_PL = {"full": "pełne", "partial": "częściowe", "unknown": "nieznane"}
+
+
+def _coverage_format(language: str) -> dict[str, Callable[[Any], str]]:
+    if language != "pl":
+        return {}
+    return {"coverage": lambda v: _COVERAGE_PL.get(v, "" if v is None else str(v))}
+
+
+def _order_counts_row(m: EcommerceMetrics) -> dict[str, Any]:
+    """Liczby zamówień, które sumują się do „Zamówienia (wszystkie)”; nierozpoznany status i brak kolumny statusu
+    tylko gdy występują."""
+    parts = [("Zrealizowane", m.orders_completed), ("oczekujące", m.orders_pending),
+             ("zwroty", m.orders_refunded), ("anulowane", m.orders_cancelled)]
+    if m.orders_unknown_status:
+        parts.append(("nierozpoznany status", m.orders_unknown_status))
+    if m.orders_unreported:
+        parts.append(("bez statusu w pliku", m.orders_unreported))
+    return {"metryka": " / ".join(label for label, _ in parts),
+            "wartość": " / ".join(str(n) for _, n in parts)}
+
+
 def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, language: str = DEFAULT_LANGUAGE) -> str:
     if m.margin_pct is None:
         verdict = "MARŻA NIEOKREŚLONA"
@@ -286,7 +309,7 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         verdict = f"WYNIK WARUNKOWY (brak potwierdzenia realizacji) — {verdict}"
     s = _header(payload, report_title("ecommerce_demo", language))
     s += f"## WNIOSEK\n\n**{verdict}** — marża **{pct(m.margin_pct, 2)}**, przychód **{_pln(m.revenue_total)}**, "
-    s += (f"zysk **{_money_nd(m.profit_total)}**, {m.loss_orders_count} zamówień stratnych z ustalonym kosztem "
+    s += (f"zysk **{_money_nd(m.profit_total)}**, {loss_orders_pl(m.loss_orders_count)} z ustalonym kosztem "
           f"(łącznie {_pln(m.loss_orders_total)}).\n\n")
     s += _basis_section(m)
     if m.wow:
@@ -302,7 +325,7 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
     s += "## Metryki zbiorcze\n\n"
     s += _table([
         {"metryka": "Zamówienia (wszystkie)", "wartość": m.orders_total},
-        {"metryka": "Completed / refunded / cancelled", "wartość": f"{m.orders_completed} / {m.orders_refunded} / {m.orders_cancelled}"},
+        _order_counts_row(m),
         {"metryka": "Przychód", "wartość": _pln(m.revenue_total)},
         {"metryka": "w tym zrealizowane", "wartość": _pln(m.revenue_completed)},
         {"metryka": "w tym oczekujące", "wartość": _pln(m.revenue_pending)},
@@ -316,7 +339,7 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
     if m.weekly:
         weekly_cols = ["week", "week_start", "days", "coverage", "orders", "revenue", "profit", "margin_pct", "aov"]
         s += "\n## Tydzień do tygodnia\n\n" + _table(
-            m.weekly, weekly_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1},
+            m.weekly, weekly_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1, **_coverage_format(language)},
             headers=_headers_for(weekly_cols, language))
         if not m.wow:
             s += "\n_Jeden tydzień w danych — porównanie tydzień-do-tygodnia pojawi się od drugiego tygodnia._\n"
@@ -347,12 +370,11 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
             s += f"- Marża spadła o {pp(abs(w['margin_delta_pp'])).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — przejrzyj rabaty i koszty zakupu z ostatniego tygodnia.\n"
         elif w["margin_delta_pp"] is not None and w["margin_delta_pp"] >= 3:
             s += f"- Marża wzrosła o {pp(w['margin_delta_pp']).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — do sprawdzenia, co się zmieniło (bez wniosku o przyczynie).\n"
-    for note in basis_notes(m):
-        s += f"- {md_text(note)}\n"
+    if basis_notes(m):
+        s += "- Ograniczenia wniosków i zamówienia do sprawdzenia: sekcja „Podstawa wniosków” wyżej.\n"
     if m.top_categories:
         top = m.top_categories[0]
-        s += f"- **{md_text(top['category'])}** = {pct(top['revenue_share_pct'])} przychodu — koncentracja ryzyka, dywersyfikuj ofertę lub zabezpiecz dostawcę.\n"
+        s += f"- **{md_text(top['category'])}** = {pct(top['revenue_share_pct'])} przychodu w analizowanym pliku.\n"
     if m.orders_refunded:
-        s += f"- {m.orders_refunded} zwrot(y) — sprawdź opis/foto produktu, zwroty to najtańszy do naprawienia wyciek marży.\n"
-    s += "- Kolejny run: tygodniowo (poniedziałek 07:00) przez n8n — sekcja „Tydzień do tygodnia” porówna się automatycznie.\n"
+        s += f"- Liczba zwrotów w pliku wynosi {m.orders_refunded}. Raport nie ustala ich przyczyn.\n"
     return s

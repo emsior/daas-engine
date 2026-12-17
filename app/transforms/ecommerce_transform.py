@@ -50,7 +50,7 @@ def detect_anomalies(df: pd.DataFrame) -> list[dict[str, Any]]:
     for _, r in kdf[kdf["profit"] < 0].iterrows():
         add(r, "NEGATIVE_PROFIT", f"strata {pln(-r['profit'])} przy rabacie {pct(100 * r['discount'], 0)}")
     for _, r in kdf[(kdf["discount"] >= 0.25) & (kdf["profit"] >= 0)].iterrows():
-        add(r, "DEEP_DISCOUNT", f"rabat {pct(100 * r['discount'], 0)} zjada marżę do {pct(r['margin_pct'])}")
+        add(r, "DEEP_DISCOUNT", f"rabat {pct(100 * r['discount'], 0)} oraz marża {pct(r['margin_pct'])}")
 
     for _cat, g in kdf.groupby("category"):
         if len(g) < 3:
@@ -274,6 +274,14 @@ def transform_ecommerce(records: list[dict[str, Any]], period: Period | None = N
         df[col] = df[col].fillna(default)
     for col in ("cost", "profit"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
+    # jak w mapperze: pusty koszt przy podanym zysku = koszt odzyskany z zysku, odwrotnie zysk z kosztu
+    # (rekordy z mappera maja juz oba pola, wiec zmiana dotyczy tylko zrodel bez znacznikow pochodzenia)
+    recovered = df["cost"].isna() & df["profit"].notna()
+    df.loc[recovered, "cost"] = df.loc[recovered, "revenue"] - df.loc[recovered, "profit"]
+    df.loc[recovered, "cost_origin"] = "derived_from_profit"
+    derived = df["profit"].isna() & df["cost"].notna()
+    df.loc[derived, "profit"] = df.loc[derived, "revenue"] - df.loc[derived, "cost"]
+    df.loc[derived, "profit_origin"] = "derived"
     # brak kosztu i zysku w rekordzie = brak podstawy, takze dla zrodel bez znacznikow pochodzenia
     df.loc[df["cost"].isna() & df["profit"].isna(), "cost_origin"] = "missing"
     df["status"] = df["status"].str.lower()

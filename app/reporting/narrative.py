@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from app.core.models import CS2Metrics, EcommerceMetrics, UkscMetrics
-from app.reporting.fmt import pct, pln
+from app.reporting.fmt import loss_orders_pl, pct, pln
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,8 @@ _NEVER_SEND = frozenset({"order_id", "product", "client_name", "host", "package_
 
 
 def basis_notes(m: EcommerceMetrics) -> list[str]:
-    """Powody wstrzymania wnioskow (PL), te same w JSON, Markdown, HTML i streszczeniu szablonowym.
+    """Powody wstrzymania wnioskow (PL), te same w JSON (`basis_notes`) i w sekcji \"Podstawa wnioskow\" (Markdown,
+    HTML). Streszczenie szablonowe do nich odsyla zamiast powtarzac je slowo w slowo.
 
     Pusta lista = raport ma podstawe do porownan, ktore pokazuje. Porady o rabatach raport nie formuluje nigdy."""
     notes: list[str] = []
@@ -56,7 +57,7 @@ def basis_notes(m: EcommerceMetrics) -> list[str]:
                      "(brak danych, nie zero) — uzupełnij koszty w eksporcie.")
     if m.loss_review:
         r = m.loss_review
-        notes.append(f"Do sprawdzenia: {r['known_loss_orders']} zamówień stratnych z ustalonym kosztem, łącznie "
+        notes.append(f"Do sprawdzenia: {loss_orders_pl(r['known_loss_orders'])} z ustalonym kosztem, łącznie "
                      f"{pln(r['known_loss_total'])}; z rabatem > {r['discount_threshold_pct']}%: "
                      f"{r['deep_discount_loss_orders']} ({pln(r['deep_discount_loss_total'])}). Współwystępowanie "
                      "straty i rabatu nie dowodzi przyczyny — raport nie formułuje porady o rabatach.")
@@ -167,15 +168,18 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
         m = metrics
         if m.orders_total == 0:
             return "Brak zamówień w analizowanym pliku — streszczenie niedostępne."
-        s = (f"Raport{who} obejmuje {m.orders_total} zamówień ({m.orders_completed} zrealizowanych, "
-             f"{m.orders_refunded} zwrotów, {m.orders_cancelled} anulowanych). Przychód wyniósł {_pln(m.revenue_total)} "
+        counts = (f"zrealizowane {m.orders_completed}, oczekujące {m.orders_pending}, zwroty {m.orders_refunded}, "
+                  f"anulowane {m.orders_cancelled}"
+                  + (f", nierozpoznany status {m.orders_unknown_status}" if m.orders_unknown_status else "")
+                  + (f", bez statusu w pliku {m.orders_unreported}" if m.orders_unreported else ""))
+        s = (f"Raport{who}: liczba zamówień {m.orders_total} ({counts}). Przychód wyniósł {_pln(m.revenue_total)} "
              f"(w tym oczekujące {_pln(m.revenue_pending)}"
              + (f", bez statusu w pliku {_pln(m.revenue_unreported)}" if m.orders_unreported else "") + ")"
              + (f" przy koszcie {_pln(m.cost_total)}, co daje zysk {_pln(m.profit_total)} i marżę {pct(m.margin_pct, 2)}. "
                 if m.profit_total is not None else "; koszt, zysk i marża są nieokreślone (brak kosztów w części wierszy). ")
              + f"Średnia wartość zamówienia to {'n/d' if m.avg_order_value is None else _pln(m.avg_order_value)}, średni rabat {pct(m.avg_discount_pct, 2)}.")
         if m.loss_orders_count:
-            s += (f" {m.loss_orders_count} zamówień stratnych z ustalonym kosztem o łącznym wyniku "
+            s += (f" {loss_orders_pl(m.loss_orders_count)} z ustalonym kosztem o łącznym wyniku "
                   f"{_pln(m.loss_orders_total)} — do sprawdzenia.")
         if m.wow and m.wow_basis == "ok":
             w = m.wow
@@ -195,8 +199,8 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
         else:
             rec = "monitorować marżę tydzień do tygodnia"
         s += f" Rekomendacja: {rec}."
-        for note in basis_notes(m):
-            s += f" {note}"
+        if basis_notes(m):
+            s += " Ograniczenia wniosków opisuje sekcja „Podstawa wniosków” raportu."
         return s
 
     if isinstance(metrics, UkscMetrics):
