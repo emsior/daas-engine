@@ -534,6 +534,60 @@ def test_blank_order_id_cell_rejects_import(tmp_path, blank):
         _load(tmp_path, rows)
 
 
+@pytest.mark.parametrize("skipped", [
+    ";;Razem;;;300,00 zł;;;;",                           # wiersz sumy: bez numeru i bez daty
+    ";;;;;;;;;",                                         # pusty wiersz z samymi separatorami (eksport z Excela)
+    " ;05.08.2026;Towar;Inne;1;;;;0%;Zrealizowane",      # bez numeru i bez przychodu
+])
+def test_blank_order_id_on_a_skipped_row_does_not_reject_import(tmp_path, skipped):
+    # Zasada z dokumentacji: pusty numer odrzuca plik tylko wsrod wierszy przyjetych do importu.
+    rows = ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
+            "Z-2;04.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane", skipped]
+    records, rep = _load(tmp_path, rows)
+    assert [r["order_id"] for r in records] == ["Z-1", "Z-2"]
+    assert any("pominięte" in w for w in rep.warnings), rep.warnings
+    assert not any("nierozpoznanym statusem" in w for w in rep.warnings), rep.warnings
+
+
+def test_blank_order_id_check_ignores_the_callers_index():
+    import pandas as pd
+    df = pd.DataFrame({"Nr zamówienia": ["Z-1", "Z-2", None],
+                       "Data sprzedaży": ["2026-08-03", "2026-08-04", None],
+                       "Wartość brutto": ["100", "100", "200"],
+                       "Status zamówienia": ["Zrealizowane", "Zrealizowane", None]}, index=["x", "x", "x"])
+    mapped, _ = map_dataframe(df)
+    assert list(mapped["order_id"]) == ["Z-1", "Z-2"]
+
+
+def test_missing_cost_warning_counts_only_rows_in_the_result(tmp_path):
+    rows = ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
+            "Z-2;03.08.2026;Towar;Inne;1;100,00 zł;;;0%;Anulowane",
+            "Z-3;03.08.2026;Towar;Inne;1;100,00 zł;;;0%;Zwrot",
+            "Z-4;03.08.2026;Towar;Inne;1;100,00 zł;;;0%;W kompletacji u kuriera",
+            "Z-5;;Towar;Inne;1;100,00 zł;;;0%;Zrealizowane",            # pominiety: brak daty
+            "Z-6;04.08.2026;Towar;Inne;1;;;;0%;Zrealizowane"]            # pominiety: brak przychodu
+    records, rep = _load(tmp_path, rows)
+    m = transform_ecommerce(records)
+    assert m.profit_total == pytest.approx(20.0) and m.margin_pct == pytest.approx(20.0)
+    assert not any("bez kosztu" in w for w in rep.warnings), rep.warnings
+
+
+def test_mapper_result_statuses_match_the_transform():
+    from app.sources.csv_mapper import RESULT_STATUSES
+    from app.transforms.ecommerce_transform import REVENUE_STATUSES
+    assert set(RESULT_STATUSES) == set(REVENUE_STATUSES)
+
+
+def test_missing_cost_warning_names_only_result_rows(tmp_path):
+    rows = ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
+            "Z-2;03.08.2026;Towar;Inne;1;100,00 zł;;;0%;Oczekujące",
+            "Z-3;03.08.2026;Towar;Inne;1;100,00 zł;;;0%;Anulowane"]
+    records, rep = _load(tmp_path, rows)
+    assert transform_ecommerce(records).profit_total is None
+    cost_warnings = [w for w in rep.warnings if "bez kosztu" in w]
+    assert len(cost_warnings) == 1 and cost_warnings[0].startswith("1 wierszy wyniku bez kosztu i zysku"), cost_warnings
+
+
 def test_without_order_id_column_ids_are_still_generated(tmp_path):
     header = "Data sprzedaży;Wartość brutto;Koszt zakupu;Status zamówienia"
     records, rep = _load(tmp_path, ["03.08.2026;100,00 zł;80,00 zł;Zrealizowane",
@@ -611,7 +665,7 @@ def test_demo_distinguishes_observations_from_advice_and_scheduling():
     assert "199,00" in report and "Brak podstawy do wniosków i alertów" in report
     for claim in ("zjada marżę", "dywersyfikuj ofertę", "zabezpiecz dostawcę",
                   "najtańszy do naprawienia", "porówna się automatycznie", "poniedziałek 07:00"):
-        assert claim not in report.casefold()
+        assert claim not in report.casefold() and claim not in summary.casefold(), claim
     m = _fixture_metrics()
     assert all(" oraz marża " in a["note"] for a in m.anomalies if a["type"] == "DEEP_DISCOUNT")
     assert f"**{m.top_categories[0]['category']}** = 44,5 % przychodu w analizowanym pliku." in report
@@ -650,7 +704,7 @@ def test_order_count_row_adds_up_to_all_orders_in_polish(tmp_path, case):
         assert labels[4:] == ["bez statusu w pliku"] and counts[4:] == [1]
 
 
-def test_week_coverage_is_polish_in_report_and_a_code_in_json():
+def test_week_coverage_is_polish_in_report_and_a_code_in_json(tmp_path):
     m = _fixture_metrics()
     assert {w["coverage"] for w in m.weekly} == {"unknown"}
     md = render_ecommerce_markdown(_payload(), m)
@@ -662,6 +716,13 @@ def test_week_coverage_is_polish_in_report_and_a_code_in_json():
     weekly = render_ecommerce_markdown(_payload(), confirmed).split("## Tydzień do tygodnia")[1]
     assert "| pełne |" in weekly or "| częściowe |" in weekly
     assert "| full |" not in weekly and "| partial |" not in weekly
+    for name, metrics, codes in (("unknown", m, {"unknown"}), ("confirmed", confirmed, {"full", "partial"})):
+        written = ReportGenerator(tmp_path / name).write(
+            "ecommerce_demo", "abcdef0123456789", DataStatus.LIVE_DATA, metrics, "test", metrics.orders_total,
+            datetime(2026, 12, 12, 10, 0))
+        weekly_json = json.loads(written.json.read_text(encoding="utf-8"))["metrics"]["weekly"]
+        assert [w["coverage"] for w in weekly_json] == [w["coverage"] for w in metrics.weekly]
+        assert {w["coverage"] for w in weekly_json} <= codes
 
 
 def test_each_basis_note_appears_once_on_the_page():
@@ -693,3 +754,75 @@ def test_records_without_origin_markers_recover_cost_or_profit():
     assert m.rows_cost_derived_from_profit == 1 and m.rows_cost_missing == 0
     none = transform_ecommerce([{**base, "order_id": "C", "revenue": 100.0, "cost": None, "profit": None}])
     assert none.profit_total is None and none.rows_cost_missing == 1
+
+
+# ---------------------------------------------------------------------------
+# Recenzje Cursor Bugbot i Sourcery na PR #52 (17.12.2026): fakty bez porad także w gałęzi tydzień do tygodnia
+# i w streszczeniu, powód każdego „n/d” w „Podstawie wniosków”, ostrzeżenia mappera tylko o wierszach importu
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("last_week, fact, advice", [
+    ({"cost": "85,00 zł"}, "Marża spadła o 5,0 pp", ("rabat", "koszty zakupu")),
+    ({"rev": "80,00 zł", "cost": "64,00 zł"}, "Przychód spadł o 20,0 %", ("reklamy", "konkurencję cenową")),
+])
+def test_verified_wow_drop_states_fact_without_advice(tmp_path, last_week, fact, advice):
+    rows = _rows(_span(AUG3, AUG9), export=EXP_AUG) + _rows(_span(AUG10, AUG16), export=EXP_AUG, **last_week)
+    m, _, _ = _metrics(tmp_path, rows)
+    assert m.wow_basis == "ok"
+    prak = render_ecommerce_markdown(_payload(), m).split("## PRAKTYCZNE WNIOSKI")[1]
+    assert fact in prak and "bez wniosku o przyczynie" in prak
+    for word in advice:
+        assert word not in prak, word
+
+
+@pytest.mark.parametrize("rows, header", [
+    (_rows(_span(AUG3, AUG9)) + _rows(_span(AUG10, AUG16), cost="85,00 zł"), HEADER),   # zakres niepotwierdzony
+    (_rows(_span(AUG3, AUG9), export=EXP_AUG), EXP_HEADER),                            # jeden tydzień
+])
+def test_summary_gives_no_week_over_week_advice_without_basis(tmp_path, rows, header):
+    m, _, _ = _metrics(tmp_path, rows, header=header)
+    assert m.wow_basis != "ok" and m.profit_total is not None and not m.loss_orders_count
+    text = template_narrative("ecommerce_demo", m)
+    assert "tydzień do tygodnia" not in text and "monitorować" not in text and "Rekomendacja" not in text
+    assert "Ograniczenia wniosków opisuje sekcja „Podstawa wniosków”" in text
+
+
+@pytest.mark.parametrize("rows", [
+    ["S-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
+     "K-1;04.08.2026;Towar;Inne;1;-150,00 zł;-120,00 zł;;0%;Zrealizowane"],   # korekta większa niż sprzedaż
+    ["A-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Anulowane"],          # tylko anulowane: przychód 0
+])
+def test_undefined_margin_with_known_cost_is_explained(tmp_path, rows):
+    m = transform_ecommerce(_load(tmp_path, rows)[0])
+    assert m.profit_total is not None and m.margin_pct is None
+    notes = [n for n in basis_notes(m) if n.startswith("Marża nieokreślona: przychód w wyniku")]
+    assert len(notes) == 1, basis_notes(m)
+    md = render_ecommerce_markdown({**_payload(), "narrative": template_narrative("ecommerce_demo", m)}, m)
+    assert md.count(md_text(notes[0])) == 1
+
+
+def test_single_week_states_why_there_is_no_comparison_once(tmp_path):
+    m, _, _ = _metrics(tmp_path, _rows(_span(AUG3, AUG9), export=EXP_AUG))
+    assert m.wow_basis == "no_comparison"
+    notes = [n for n in basis_notes(m) if n.startswith("Brak podstawy do wniosków i alertów tydzień do tygodnia")]
+    assert len(notes) == 1, basis_notes(m)
+    md = render_ecommerce_markdown({**_payload(), "narrative": template_narrative("ecommerce_demo", m)}, m)
+    assert md.count(md_text(notes[0])) == 1 and "Jeden tydzień w danych" not in md
+
+
+def test_unknown_status_warning_counts_only_imported_rows(tmp_path):
+    rows = ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
+            "Z-2;04.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;W kompletacji u kuriera",
+            ";;Razem;;;200,00 zł;;;;"]
+    records, rep = _load(tmp_path, rows)
+    assert transform_ecommerce(records).orders_unknown_status == 1
+    assert [w for w in rep.warnings if "nierozpoznanym statusem" in w] == [
+        "1 wierszy z nierozpoznanym statusem — poza wynikiem, pokazane osobno."]
+
+
+def test_missing_status_column_warning_matches_the_report(tmp_path):
+    records, rep = _load(tmp_path, ["Z-1;03.08.2026;Towar;100,00 zł;80,00 zł"],
+                         header="Nr zamówienia;Data sprzedaży;Nazwa produktu;Wartość brutto;Koszt zakupu")
+    status = [w for w in rep.warnings if "Brak kolumny statusu" in w]
+    assert len(status) == 1 and "niepotwierdzone" in status[0], rep.warnings
+    assert "przyjęto „zrealizowane”" not in status[0]
+    assert transform_ecommerce(records).orders_completed == 0

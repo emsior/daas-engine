@@ -341,8 +341,6 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         s += "\n## Tydzień do tygodnia\n\n" + _table(
             m.weekly, weekly_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1, **_coverage_format(language)},
             headers=_headers_for(weekly_cols, language))
-        if not m.wow:
-            s += "\n_Jeden tydzień w danych — porównanie tydzień-do-tygodnia pojawi się od drugiego tygodnia._\n"
     cat_cols = ["category", "orders", "revenue", "profit", "margin_pct", "revenue_share_pct"]
     s += "\n## Top kategorie\n\n" + _table(
         m.top_categories, cat_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1, "revenue_share_pct": _fmt_pct1},
@@ -365,9 +363,9 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         w = m.wow
         if w["revenue_delta_pct"] is not None and w["revenue_delta_pct"] <= -15 and not w.get("partial_week"):
             s += (f"- Przychód spadł o {pct(abs(w['revenue_delta_pct']))} tydzień do tygodnia ({_pln(w['revenue_prev'])} → {_pln(w['revenue'])}) — "
-                  f"sprawdź w tym tygodniu: ruch/reklamy, dostępność top produktów, konkurencję cenową.\n")
+                  "do sprawdzenia, co się zmieniło (bez wniosku o przyczynie).\n")
         if w["margin_delta_pp"] is not None and w["margin_delta_pp"] <= -3:
-            s += f"- Marża spadła o {pp(abs(w['margin_delta_pp'])).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — przejrzyj rabaty i koszty zakupu z ostatniego tygodnia.\n"
+            s += f"- Marża spadła o {pp(abs(w['margin_delta_pp'])).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — do sprawdzenia, co się zmieniło (bez wniosku o przyczynie).\n"
         elif w["margin_delta_pp"] is not None and w["margin_delta_pp"] >= 3:
             s += f"- Marża wzrosła o {pp(w['margin_delta_pp']).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — do sprawdzenia, co się zmieniło (bez wniosku o przyczynie).\n"
     if basis_notes(m):

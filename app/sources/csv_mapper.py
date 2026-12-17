@@ -424,13 +424,19 @@ def export_coverage_from_columns(raw: pd.DataFrame, rows_in: int, out: pd.DataFr
     return start, end, None
 
 
+#: Statusy, ktorych kwoty wchodza do wyniku (jak `REVENUE_STATUSES` w `app.transforms.ecommerce_transform`).
+RESULT_STATUSES: frozenset[str] = frozenset({"completed", "pending"})
+
+
 class AmbiguousImportError(ValueError):
     """Pliku nie da sie odczytac jednoznacznie (np. powtorzone numery zamowien). Komunikat bez identyfikatorow."""
 
 
 def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     report = MappingReport(rows_in=int(len(df)))
-    df = df.copy()
+    # wlasny indeks 0..n-1: maski liczone przed pominieciem wierszy wybieraja potem wiersze po etykiecie,
+    # a powtorzone etykiety z indeksu wywolujacego (np. sklejone ramki) zwielokrotnilyby wiersze
+    df = df.reset_index(drop=True)
     df.columns = [str(c).strip() for c in df.columns]
     export_raw = df[[c for c in EXPORT_COLUMNS if c in df.columns]].copy()
     mapping, unmapped = detect_mapping([c for c in df.columns if c not in EXPORT_COLUMNS])
@@ -467,16 +473,15 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
                     "odczytano jako liczbę całkowitą z grupami tysięcy.")
 
     # --- dopełnienia ---
+    # kolumna numeru jest w pliku: pusta komorka (takze sama spacja) to niejasny wiersz, nie "nan" ani "".
+    # Maska liczona przed zamiana na tekst; sprawdzana dopiero na wierszach przyjetych do importu (nizej),
+    # zeby wiersz sumy albo pusty wiersz z eksportu, pomijany za brak daty lub przychodu, nie odrzucal pliku.
+    blank_id = pd.Series(False, index=out.index)
     if "order_id" not in out.columns:
         out["order_id"] = [f"ROW-{i+1:05d}" for i in range(len(out))]
         report.generated.append("order_id")
     else:
-        # kolumna numeru jest w pliku: pusta komorka (takze sama spacja) to niejasny wiersz, nie "nan" ani ""
-        blank = out["order_id"].isna() | out["order_id"].map(lambda v: isinstance(v, str) and not v.strip())
-        if blank.any():
-            raise AmbiguousImportError(
-                f"{int(blank.sum())} wierszy ma pusty numer zamówienia — nie wiadomo, do którego zamówienia "
-                "należą. Plik odrzucony bez zapisu: uzupełnij numery albo usuń kolumnę numeru zamówienia.")
+        blank_id = out["order_id"].isna() | out["order_id"].map(lambda v: isinstance(v, str) and not v.strip())
     out["order_id"] = out["order_id"].astype(str).str.strip()
 
     if "quantity" not in out.columns:
@@ -520,11 +525,6 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     out.loc[recovered, "cost"] = out.loc[recovered, "revenue"] - out.loc[recovered, "profit"]
     derived_profit = ~profit_given & cost_given
     out.loc[derived_profit, "profit"] = out.loc[derived_profit, "revenue"] - out.loc[derived_profit, "cost"]
-    no_cost = int(out["cost_origin"].eq("missing").sum())
-    if no_cost:
-        report.warnings.append(
-            f"{no_cost} wierszy bez kosztu i zysku — koszt i zysk tych wierszy pozostają puste; "
-            "zysk i marża wyniku są nieokreślone (n/d).")
 
     if "discount" not in out.columns:
         out["discount"] = 0.0
@@ -538,17 +538,16 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
         out["status"] = "completed"
         out["status_origin"] = "generated"
         report.generated.append("status (=completed)")
-        report.warnings.append("Brak kolumny statusu — przyjęto „zrealizowane”; bez porównań tydzień do tygodnia.")
+        report.warnings.append(
+            "Brak kolumny statusu — wiersze w wyniku jako niepotwierdzone (bez statusu), nie jako zrealizowane; "
+            "bez porównań tydzień do tygodnia.")
         out["status"] = normalize_status_series(out["status"])
     else:
         recognized = status_recognized_series(out["status"])
         out["status"] = normalize_status_series(out["status"])
-        unknown = int((~recognized).sum())
-        if unknown:
-            # nierozpoznany (albo pusty) status NIE jest zrealizowanym: poza wynikiem, liczony osobno
-            out.loc[~recognized, "status"] = "unknown"
-            report.warnings.append(
-                f"{unknown} wierszy z nierozpoznanym statusem — poza wynikiem, pokazane osobno.")
+        # nierozpoznany (albo pusty) status NIE jest zrealizowanym: poza wynikiem, liczony osobno;
+        # ostrzezenie liczone nizej, po pominieciu wierszy bez daty i przychodu
+        out.loc[~recognized, "status"] = "unknown"
 
     # --- daty ---
     parsed_dates, date_info = parse_dates_ex(out["date"])
@@ -574,6 +573,24 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     neg_rev = int((out["revenue"] < 0).sum())
     if neg_rev:
         report.warnings.append(f"{neg_rev} wierszy z ujemnym przychodem (korekty/zwroty) — uwzględnione")
+
+    # Ostrzezenia o wierszach liczone po pominieciu wierszy bez daty i przychodu (np. wiersz sumy z eksportu).
+    unknown = int(out["status"].eq("unknown").sum())
+    if unknown:
+        report.warnings.append(f"{unknown} wierszy z nierozpoznanym statusem — poza wynikiem, pokazane osobno.")
+    # Brak kosztu i zysku tylko w wierszach wyniku (zrealizowane, oczekujace i wiersze pliku bez kolumny statusu):
+    # zwrot, anulowane i nierozpoznany status sa poza wynikiem, wiec nie zmieniaja zysku ani marzy.
+    no_cost = int((out["cost_origin"].eq("missing") & out["status"].isin(RESULT_STATUSES)).sum())
+    if no_cost:
+        report.warnings.append(
+            f"{no_cost} wierszy wyniku bez kosztu i zysku — koszt i zysk tych wierszy pozostają puste; "
+            "zysk i marża wyniku, który je obejmuje, są nieokreślone (n/d).")
+
+    blank = blank_id.loc[out.index]
+    if blank.any():
+        raise AmbiguousImportError(
+            f"{int(blank.sum())} wierszy ma pusty numer zamówienia — nie wiadomo, do którego zamówienia "
+            "należą. Plik odrzucony bez zapisu: uzupełnij numery albo usuń kolumnę numeru zamówienia.")
 
     # Powtorzony numer zamowienia: pozycja jednego zamowienia czy zdublowany wiersz — z pliku nie da sie
     # tego ustalic, a kazdy wybor (pierwszy, ostatni, suma) zmienia wynik. Plik odrzucony przed zapisem.

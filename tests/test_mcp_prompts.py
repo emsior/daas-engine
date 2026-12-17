@@ -107,6 +107,9 @@ def test_weekly_summary_inserts_the_run_and_the_rules(world: World):
     assert f'get_run with run_id "{world.first_run_id}"' in text and "get_report" in text
     assert run_report_uri(world.first_run_id) in text and "verify_report" in text and "sha256" in text
     assert "ecommerce_demo" in text and "5 bullet points" in text
+    # fakty bez porad; zmiana tydzien do tygodnia tylko przy wow_basis "ok", jak w raporcie
+    assert "wow_basis" in text and "Podstawa wniosków" in text and "Do not give advice" in text
+    assert "recommendation" not in result["description"].lower() and "1 recommendation" not in text
     assert_rules(text)
     english = prompt_text(get_prompt(world.client, world.a.api_key, "weekly_summary",
                                      {"run_id": world.first_run_id, "language": "en"}))

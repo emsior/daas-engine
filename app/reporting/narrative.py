@@ -50,11 +50,15 @@ def basis_notes(m: EcommerceMetrics) -> list[str]:
     """Powody wstrzymania wnioskow (PL), te same w JSON (`basis_notes`) i w sekcji \"Podstawa wnioskow\" (Markdown,
     HTML). Streszczenie szablonowe do nich odsyla zamiast powtarzac je slowo w slowo.
 
-    Pusta lista = raport ma podstawe do porownan, ktore pokazuje. Porady o rabatach raport nie formuluje nigdy."""
+    Kazde "n/d" zysku albo marzy i brak porownania tydzien do tygodnia ma tu swoj powod. Pusta lista = raport ma
+    podstawe do porownan, ktore pokazuje. Porady o rabatach raport nie formuluje nigdy."""
     notes: list[str] = []
     if m.profit_total is None:
         notes.append(f"Zysk i marża nieokreślone: {m.rows_cost_missing} wierszy wyniku bez kosztu i zysku "
                      "(brak danych, nie zero) — uzupełnij koszty w eksporcie.")
+    elif m.margin_pct is None:
+        notes.append(f"Marża nieokreślona: przychód w wyniku {pln(m.revenue_total)} nie jest dodatni (np. korekty "
+                     "albo zwroty znoszą sprzedaż), więc marży nie da się policzyć.")
     if m.loss_review:
         r = m.loss_review
         notes.append(f"Do sprawdzenia: {loss_orders_pl(r['known_loss_orders'])} z ustalonym kosztem, łącznie "
@@ -62,6 +66,7 @@ def basis_notes(m: EcommerceMetrics) -> list[str]:
                      f"{r['deep_discount_loss_orders']} ({pln(r['deep_discount_loss_total'])}). Współwystępowanie "
                      "straty i rabatu nie dowodzi przyczyny — raport nie formułuje porady o rabatach.")
     wow = {
+        "no_comparison": "w wyniku jest mniej niż dwa tygodnie z zamówieniami, więc nie ma czego porównać",
         "export_coverage_unconfirmed": "zakres eksportu nie został osobno potwierdzony (filtr okresu runu tego "
                                        "nie zastępuje), więc skrajne tygodnie mogą być niepełne",
         "weeks_not_adjacent": "porównywane tygodnie nie sąsiadują ze sobą",
@@ -192,13 +197,14 @@ def template_narrative(pipeline: str, metrics: Any, client_name: str | None = No
             top = m.top_categories[0]
             s += (f" Największą kategorią jest {top['category']} ({pct(top['revenue_share_pct'])} przychodu, "
                   f"marża {pct(top['margin_pct'])}).")
+        # rekomendacja tylko wtedy, gdy wynika z danych raportu; bez niej streszczenie konczy sie faktami
+        rec = None
         if m.profit_total is None:
             rec = "uzupełnić koszty brakujących wierszy przed oceną zysku i marży"
         elif m.loss_orders_count:
             rec = "przejrzeć zamówienia stratne wskazane w raporcie, bez wniosku o przyczynie"
-        else:
-            rec = "monitorować marżę tydzień do tygodnia"
-        s += f" Rekomendacja: {rec}."
+        if rec:
+            s += f" Rekomendacja: {rec}."
         if basis_notes(m):
             s += " Ograniczenia wniosków opisuje sekcja „Podstawa wniosków” raportu."
         return s
