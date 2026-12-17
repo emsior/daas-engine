@@ -2,7 +2,7 @@
 
 All notable changes to DaaS Engine. Dates are merge dates (Europe/Warsaw).
 
-## [2.0.0] — Unreleased
+## [2.0.0] — 2026-12-17
 
 Hardening and cloud release. One code base, two modes (`DAAS_MODE=selfhost|cloud`). Behaviour changes in
 the hardening sections are breaking for existing deployments: configure `DAAS_API_KEY` and update API

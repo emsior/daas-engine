@@ -9,7 +9,7 @@
 **Wysyłasz eksport sprzedaży (zamówienia) w CSV/XLSX → dostajesz gotowy raport HTML.
 Co tydzień, automatycznie, bez ręcznego składania w Excelu.**
 
-**Stan:** v2.0 na main, wydanie w przygotowaniu (jedyny tag to v1.0.0). Tryb cloud (`DAAS_MODE=cloud`, wiele organizacji): kokpit www, REST API, logowanie linkiem z e-maila, role w organizacji, cotygodniowe przypomnienia o eksporcie z automatycznym uruchomieniem po wgraniu pliku, wbudowany serwer MCP z OAuth 2.1. Kokpit, logowanie, role, przypomnienia i OAuth wymagają `DAAS_MODE=cloud`; domyślny tryb to `selfhost`.
+**Stan:** v2.0.0 wydane (tag `v2.0.0`, 17.12.2026). Tryb cloud (`DAAS_MODE=cloud`, wiele organizacji): kokpit www, REST API, logowanie linkiem z e-maila, role w organizacji, cotygodniowe przypomnienia o eksporcie z automatycznym uruchomieniem po wgraniu pliku, wbudowany serwer MCP z OAuth 2.1. Kokpit, logowanie, role, przypomnienia i OAuth wymagają `DAAS_MODE=cloud`; domyślny tryb to `selfhost`.
 
 Zbudował i rozwija Proch PC z pomocą agentów AI ([jak](docs/PROCESS.md)) · [MIT](LICENSE)
 

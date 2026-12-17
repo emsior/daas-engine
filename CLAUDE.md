@@ -16,10 +16,10 @@ nie „czy to ładniejszy kod".
 Jeden kod, dwa tryby (`DAAS_MODE`): `selfhost` (jedna organizacja `default`, klucz z `DAAS_API_KEY`, n8n, trasy legacy)
 i `cloud` (wiele organizacji, kokpit www, klucze API per organizacja, zadania asynchroniczne, limity planów).
 
-## Status: v2.0 na `main`, wydanie w przygotowaniu (bez tagu)
+## Status: v2.0.0 wydane (tag `v2.0.0`, 17.12.2026)
 
-- Kod 2.0.0 jest na `main` od scalenia PR #13 (18.10.2026; gałąź `claude/saas-2026-10` scalona). Wydania 2.0 jeszcze nie ma:
-  jedyny tag to `v1.0.0`, w `CHANGELOG.md` sekcja `[2.0.0] — Unreleased`. Bieżące prace idą na gałęziach roboczych i przez PR.
+- Kod 2.0.0 jest na `main` od scalenia PR #13 (18.10.2026; gałąź `claude/saas-2026-10` scalona). Wydanie: tag `v2.0.0` (17.12.2026) na scaleniu PR
+  z datą wydania, po PR #52 (bramka 0: wiarygodność raportu); w `CHANGELOG.md` sekcja `[2.0.0] — 2026-12-17`. Bieżące prace idą na gałęziach roboczych i przez PR.
 - Code freeze z v1.0.0 **uchylony poleceniem właściciela 09.10.2026** (`AGENTS.md`, zasada 8). Pozostałe zasady bez zmian.
 - Zakres 2.0 (kontrakt: SPEC_v2 poza repo): hardening (klucz API na trasach, bind, policy, escapowanie raportów, narracja LLM opt-in),
   control plane + tenancy, API v1, kokpit `web/`, `deploy/`, CI (web, e2e, lighthouse, pip-audit), dokumentacja.
@@ -42,7 +42,7 @@ i `cloud` (wiele organizacji, kokpit www, klucze API per organizacja, zadania as
 | Zależności Pythona | `requirements.lock`, `requirements-dev.lock` (pip-tools, hashe SHA-256; `--require-hashes`); wpisy tylko-Windows/poza-Windows dopisuje `tools/lock_windows_pins.py` |
 | Agenci AI (MCP) | `mcp` 2.3 (oficjalne SDK): `POST /mcp`, Streamable HTTP bezstanowy + JSON, klucz API jako Bearer, 13 narzędzi (w tym `upload_xlsx` — skoroszyt jako base64 — i `start_run` z okresem `period_from`/`period_to`) + 4 zasoby (szablony `daas://`, `resources/list` z 20 najnowszymi raportami) + 3 prompty w `app/mcp_server/`; OAuth 2.1 dla konektorów ChatGPT/Claude (serwer autoryzacji z SDK + `app/control/oauth.py`, zgoda w kokpicie `/oauth/consent`, tylko cloud); `docs/MCP.md` |
 | Harmonogram | `app/control/schedule.py` (pętla w lifespanie, tylko cloud), `app/control/notifications.py` (mail i wiadomość na czacie po runie: Slack / Teams / JSON, payloady w `app/control/chat_messages.py`, wysyłka `post_json` z `webhooks.py` z ochroną SSRF), `GET/PUT /orgs/{id}/schedule` (adres webhooka czatu tylko do zapisu, w odpowiedzi maska), Alembic `0004`, `0005` |
-| Testy | pytest, pełny przebieg 8–10 min; uruchamiany na Linuksie (CI) i na Windows; Vitest w `web/`. Liczba w README („2,600+”) jest przybliżona: zebrane 2 648 na `f6f8e26` w dniu 16.11.2026. Stanem bazowym jest ostatni zielony przebieg CI na `main` |
+| Testy | pytest, pełny przebieg 8–10 min; uruchamiany na Linuksie (CI) i na Windows; Vitest w `web/`. Liczba w README („2,600+”) jest przybliżona: zebrane 2 738 na `85176be` w dniu 17.12.2026 (2 736 passed, 2 skipped). Stanem bazowym jest ostatni zielony przebieg CI na `main` |
 | CI | GitHub Actions: `test` (3.11, 3.12, 3.13), `security` (gitleaks, semgrep, zizmor, pip-audit), `web`, `e2e`, `lighthouse`, `docker`; Dependabot (pip, actions, docker, npm); akcje przypięte do SHA |
 | CI poza SQLite i Chromium | `postgres`: PostgreSQL 16 z obrazu `ubuntu-24.04`, `tests/test_postgres.py` (migracje, `FOR UPDATE` przy dwóch sesjach, SAVEPOINT), `asyncpg` z `requirements-postgres.lock`; `e2e-browsers`: Firefox po http, WebKit po https (`E2E_TLS=1`) |
 
