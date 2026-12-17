@@ -16,7 +16,7 @@ Built and maintained by Proch PC with AI coding agents ([how](docs/PROCESS.md)) 
 
 *[Polski README →](README.pl.md)*
 
-![HTML report generated from a client file (client_export_pl.csv): KPIs, margin, loss-making orders, anomalies and a "practical takeaways" section](docs/demo_report.png)
+![HTML report generated from a client file (client_export_pl.csv): summary, the verdict "preliminary margin (incl. pending)" and the "basis for conclusions" section that lists which amounts enter the result](docs/demo_report.png)
 
 ---
 
@@ -94,7 +94,7 @@ docker compose up --build
 
 The DuckDB database and generated reports land in `./runtime/` (host volume). Import a workflow in n8n via **Workflows → Import from file**:
 
-- `n8n/daas_workflow.json` — scheduled run (Monday 07:00) of both pipelines, formatting and an alert branch. The alert fires on a failed run, missing data, or a **week-over-week revenue drop of 15% or more, or a margin drop of 3 percentage points or more**.
+- `n8n/daas_workflow.json` — scheduled run (Monday 07:00) of both pipelines, formatting and an alert branch. The alert fires on a failed run, missing data, or a **week-over-week revenue drop of 15% or more, or a margin drop of 3 percentage points or more**. The week-over-week part needs a basis (`wow_basis` `ok`): the export range confirmed by the optional `export_start` and `export_end` columns and two full adjacent weeks with verified rows; without it the report shows the deltas marked as having no basis and no alert fires.
 - `n8n/daas_client_report.json` — client file → report over a webhook (upload → run → link to the HTML report).
 - `n8n/pilot_workflow.json` — scheduled run with a `/health` gate, a Notion log entry and a Slack alert on failure; set the environment variables `NOTION_DAAS_DB_ID`, `SLACK_ALERT_CHANNEL` and `DAAS_APP_URL` for it.
 

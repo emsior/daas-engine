@@ -22,7 +22,7 @@ z konkretnymi akcjami. Liczby pochodzą wyłącznie z Twojego pliku; nic nie jes
 Radzi sobie z realnymi polskimi eksportami: separator `;`, kwoty `1 299,00 zł`, rabaty `30%`,
 statusy `Zrealizowane / Zwrot / Anulowane`, kodowanie `cp1250`, nagłówki po polsku i angielsku. Przyjmuje CSV i XLSX (bez makr).
 
-![Raport HTML wygenerowany z pliku klienta (client_export_pl.csv): KPI, marża, zamówienia stratne, anomalie, PRAKTYCZNE WNIOSKI](docs/demo_report.png)
+![Raport HTML wygenerowany z pliku klienta (client_export_pl.csv): streszczenie, WNIOSEK „MARŻA WSTĘPNA (W TYM OCZEKUJĄCE)” i sekcja „Podstawa wniosków” z kwotami, które wchodzą do wyniku](docs/demo_report.png)
 
 *Powyżej: raport z przykładowego eksportu sklepu (15 zamówień), od uploadu pliku do gotowego HTML bez ręcznej roboty.*
 
@@ -41,8 +41,11 @@ Kontakt: prochpc@gmail.com
 - **Kolektor artefaktów + raport statusu** — kolektor PowerShell tylko do odczytu (`tools/uksc-collector.ps1`) zbiera ustawienia techniczne stacji Windows do paczki JSON ze skrótami; raport pokazuje kontrolę, wymóg (UKSC/NIS2), status i skrót artefaktu.
 - **Twoje dane zostają Twoje** — każda organizacja ma własny katalog danych i własną bazę DuckDB; pliki wygasają po ustawionej retencji; nic nie idzie do dostawcy AI bez Twojej zgody.
 
-Dostawa: uruchamiane przyciskiem w kokpicie, webhookiem n8n albo automatycznie wg harmonogramu, z alertem przy
-spadku przychodu ≥15% lub marży ≥3 pp. Dostajesz kod źródłowy i workflow — rozwiązanie jest Twoje.
+Dostawa: uruchamiane przyciskiem w kokpicie, webhookiem n8n albo automatycznie wg harmonogramu. Workflow n8n
+(`n8n/daas_workflow.json`, tryb `selfhost`; czyta źródło skonfigurowane na serwerze, nie wgrany plik) zgłasza alert
+przy spadku przychodu ≥15% lub marży ≥3 pp tydzień do tygodnia tylko wtedy, gdy raport ma podstawę porównania
+(`wow_basis` `ok`: zakres eksportu potwierdzony kolumnami `export_start` i `export_end`, daty RRRR-MM-DD, oraz dwa pełne,
+sąsiednie tygodnie ze zweryfikowanymi wierszami). Dostajesz kod źródłowy i workflow — rozwiązanie jest Twoje.
 Możesz hostować u siebie (Docker lub `pip`) albo zlecić hosting.
 
 ### Dwa tryby, jeden kod (`DAAS_MODE`)
@@ -103,7 +106,7 @@ docker compose up --build
 
 Import workflow do n8n: **Workflows → Import from file** (pliki są też zamontowane w kontenerze pod `/srv/workflows/`):
 
-- `n8n/daas_workflow.json` — Manual + harmonogram (pon 07:00) → `POST /run` dla obu pipeline'ów → formatowanie → IF `needs_attention` (run nieudany, brak danych, **spadek przychodu ≥15 % tydzień-do-tygodnia lub marży ≥3 pp**) → Alert / Digest.
+- `n8n/daas_workflow.json` — Manual + harmonogram (pon 07:00) → `POST /run` dla obu pipeline'ów → formatowanie → IF `needs_attention` (run nieudany, brak danych, **spadek przychodu ≥15 % tydzień-do-tygodnia lub marży ≥3 pp**, tylko przy `wow_basis` `ok`) → Alert / Digest.
 ![Workflow n8n: webhook → POST /upload → walidacja → POST /run → odpowiedź z linkiem do raportu](docs/n8n_client_workflow.png)
 
 - `n8n/daas_client_report.json` — webhook `POST /webhook/daas-report` (multipart `file` + `client_name`) → `POST /upload` → `POST /run` → odpowiedź z linkiem do raportu HTML. To jest "przycisk" dla klienta: wysyła plik, dostaje link. Ustaw `DAAS_PUBLIC_URL` w env n8n, jeśli app jest za reverse proxy.
@@ -274,12 +277,12 @@ Błąd sieci przy LIVE (timeout, 401, zmiana schematu API) również kończy si�
 - **anomalies** — typy: `NEGATIVE_PROFIT` (zysk < 0), `DEEP_DISCOUNT` (rabat ≥ 25%), `MARGIN_OUTLIER` (marża < mediana − 2·MAD w kategorii), `REVENUE_OUTLIER` (przychód > Q3 + 1.5·IQR).
 - **top_categories** — przychód, zysk, marża, udział w przychodzie; **top_products** — top 5 po przychodzie.
 - **weekly** (v0.3) — agregacja per tydzień ISO (pon–nd): zamówienia, przychód, zysk, marża, AOV, liczba dni z danymi.
-- **wow** (v0.3) — ostatni tydzień vs poprzedni: delta przychodu %, zysku %, marży (pp), zamówień; flaga `partial_week`, gdy ostatni tydzień jest niepełny. `null`, gdy w pliku jest mniej niż 2 tygodnie. W odpowiedzi `POST /run` pole `metrics.wow` + `metrics.weeks_in_data` (do IF-a w n8n: alert przy spadku przychodu). W raporcie: linia w WNIOSKU, sekcja „Tydzień do tygodnia”, akcje w PRAKTYCZNYCH WNIOSKACH (spadek przychodu ≥15 %, ruch marży ≥3 pp).
+- **wow** (v0.3) — ostatni tydzień vs poprzedni: delta przychodu %, zysku %, marży (pp), zamówień; flaga `partial_week`, gdy ostatni tydzień jest niepełny. `null`, gdy w pliku jest mniej niż 2 tygodnie. **wow_basis** mówi, czy porównanie ma podstawę: `ok` albo kod pierwszego niespełnionego warunku (`no_comparison`, `export_coverage_unconfirmed`, `weeks_not_adjacent`, `non_positive_revenue`, `partial_week`, `last_week_not_range_end`, `unverified_data`). W odpowiedzi `POST /run` pola `metrics.wow`, `metrics.wow_basis` i `metrics.weeks_in_data`; IF w n8n zgłasza alert tylko przy `wow_basis` `ok` i `partial_week` równym `false`. W raporcie linia tydzień do tygodnia stoi pod sekcją „Podstawa wniosków”; bez podstawy ma dopisek „bez podstawy do wniosków”, a PRAKTYCZNE WNIOSKI nie zawierają wtedy akcji tydzień do tygodnia.
 
-Każdy raport Markdown kończy się sekcją **PRAKTYCZNE WNIOSKI** — konkretne akcje wynikające z liczb.
+Raport Markdown kończy się sekcją **PRAKTYCZNE WNIOSKI**: fakty z pliku i akcje tydzień do tygodnia tylko przy `wow_basis` `ok`; bez porad o rabatach, dostawcach i zwrotach.
 
 ### Streszczenie (narrative)
-Raport zaczyna się od 3-5 zdań streszczenia. Domyślnie pisze je deterministyczny szablon z policzonych metryk (`narrative_source: TEMPLATE`). Streszczenie przez model (`NARRATIVE_MODEL`, domyślnie `claude-sonnet-4-5`) jest **opt-in**: wymaga zgody (`DAAS_LLM_NARRATIVE=true` w trybie `selfhost`, ustawienie organizacji `llm_narrative` w trybie `cloud`) oraz `ANTHROPIC_API_KEY`; sam klucz niczego nie włącza. Zasada: **LLM nie liczy** — dostaje policzone metryki oraz nazwy kilku największych kategorii i map z pliku (bez identyfikatorów zamówień, nazw produktów i nazwy klienta) i ma je tylko opisać; treść nie jest weryfikowana z danymi, więc czytaj ją jak szkic. Raport oznacza takie streszczenie jako wygenerowane przez model (`narrative_source: LLM`).
+Raport zaczyna się od 3-5 zdań streszczenia. Domyślnie pisze je deterministyczny szablon z policzonych metryk (`narrative_source: TEMPLATE`). Streszczenie przez model (`NARRATIVE_MODEL`, domyślnie `claude-sonnet-4-5`) jest **opt-in**: wymaga zgody (`DAAS_LLM_NARRATIVE=true` w trybie `selfhost`, ustawienie organizacji `llm_narrative` w trybie `cloud`) oraz `ANTHROPIC_API_KEY`; sam klucz niczego nie włącza. Raport `ecommerce_demo` z danych klienta (`LIVE_DATA`) zawsze używa szablonu, niezależnie od zgody: model pisze tylko dla danych przykładowych i pozostałych pipeline'ów. Zasada: **LLM nie liczy** — dostaje policzone metryki i ma je tylko opisać; treść nie jest weryfikowana z danymi, więc czytaj ją jak szkic. Raport oznacza takie streszczenie jako wygenerowane przez model (`narrative_source: LLM`).
 
 ### Raport HTML
 Samodzielny plik (inline CSS, bez zależności zewnętrznych), otwiera się z dysku, z maila, drukuje do PDF (Ctrl+P). Dla każdego runu: `runtime/reports/<pipeline>_<ts>_<id>.html` + `<pipeline>_latest.html`.
