@@ -53,3 +53,12 @@ def pp(x: float | int | None, nd: int = 1) -> str:
     if x is None or not math.isfinite(float(x)):
         return "n/d"
     return f"{_fixed(float(x), nd, True)} pp"
+
+
+def loss_orders_pl(n: int) -> str:
+    """Liczba zamówień stratnych z polską odmianą: `1 zamówienie stratne`, `2 zamówienia stratne`, `5 zamówień stratnych`."""
+    if n == 1:
+        return "1 zamówienie stratne"
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return f"{n} zamówienia stratne"
+    return f"{n} zamówień stratnych"

@@ -87,7 +87,7 @@ SSO i kluczami dostępu (passkeys), umowa SLA.
 ### 8. Dostawcy zewnętrzni
 - Streszczenie generowane przez model językowy jest **domyślnie wyłączone**. W trybie `selfhost` wymaga jawnego `DAAS_LLM_NARRATIVE=true`
   oraz klucza dostawcy, w trybie `cloud` zgody organizacji (ustawienie `llm_narrative`) oraz klucza dostawcy; sam klucz w środowisku niczego nie włącza.
-- Do dostawcy trafiają policzone metryki oraz nazwy do trzech największych kategorii i map oraz do trzech zamówień stratnych z pliku klienta (tekst z pliku, np. nazwa kategorii, może więc trafić do zapytania). Identyfikatory zamówień, nazwy produktów, nazwa klienta,
+- Raport `ecommerce_demo` z danych klienta (`LIVE_DATA`) zawsze używa szablonu: nic z pliku klienta nie trafia do dostawcy, niezależnie od zgody. Model pisze tylko dla danych przykładowych i pozostałych pipeline'ów; wtedy do dostawcy trafiają policzone metryki oraz nazwy do trzech największych kategorii i map oraz do trzech zamówień stratnych. Identyfikatory zamówień, nazwy produktów, nazwa klienta,
   nazwa hosta i skróty paczki kolektora są usuwane z zapytania. Raport oznacza takie streszczenie
   jako wygenerowane przez model. Streszczenie nie jest weryfikowane z danymi (instrukcja „używaj tylko liczb z JSON” nie jest kontrolą), więc traktuj je jak szkic; tabele liczbowe raportu liczy silnik, nie model.
 - Pozostałe źródła zewnętrzne (FACEIT, Liquipedia, Apify, Discord) działają tylko po skonfigurowaniu ich kluczy;

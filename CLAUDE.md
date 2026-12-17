@@ -94,7 +94,7 @@ cloud:    POST /api/v1/orgs/{id}/uploads → POST .../jobs (202) → GET .../job
 selfhost: POST /upload → POST /run → GET /reports/{pipeline}/latest?fmt=html      (trasy legacy, tylko selfhost)
 ```
 
-- `ecommerce_demo` — przychód, koszt, marża, tydzień-do-tygodnia (`weekly` + `wow`) z akcjami wyprowadzonymi z delt;
+- `ecommerce_demo` — przychód, koszt, marża, tydzień-do-tygodnia (`weekly` + `wow`) z obserwacjami z delt (bez porad);
   alert n8n przy spadku przychodu ≥ 15% albo marży ≥ 3 p.p.
 - `cs2_demo` — esports statistics (FACEIT API albo fixture).
 - `uksc_evidence` — kolektor artefaktów + raport statusu UKSC/NIS2: kolektor PowerShell (read-only) → paczka JSON z hashami →
