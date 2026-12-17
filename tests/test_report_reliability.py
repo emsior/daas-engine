@@ -302,7 +302,7 @@ def test_export_columns_confirm_coverage_without_api_parameter(tmp_path):
     (_control_rows(export=("2026-08-04", "2026-08-16")), "poza zakresem"),
     (_control_rows(export=("2026-08-16", "2026-08-03")), "początek po końcu"),
     ([*_control_rows(), "R-x;31.02.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane;2026-08-03;2026-08-16"],
-     "odrzuconych"),
+     "pominiętych"),
 ])
 def test_contradictory_or_rejected_rows_block_confirmation(tmp_path, rows, reason):
     m, _, rep = _metrics(tmp_path, rows)
@@ -790,12 +790,15 @@ def test_summary_gives_no_week_over_week_advice_without_basis(tmp_path, rows, he
     ["S-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zrealizowane",
      "K-1;04.08.2026;Towar;Inne;1;-150,00 zł;-120,00 zł;;0%;Zrealizowane"],   # korekta większa niż sprzedaż
     ["A-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Anulowane"],          # tylko anulowane: przychód 0
+    ["R-1;03.08.2026;Towar;Inne;1;100,00 zł;80,00 zł;;0%;Zwrot"],              # tylko zwroty: przychód 0
 ])
 def test_undefined_margin_with_known_cost_is_explained(tmp_path, rows):
     m = transform_ecommerce(_load(tmp_path, rows)[0])
     assert m.profit_total is not None and m.margin_pct is None
     notes = [n for n in basis_notes(m) if n.startswith("Marża nieokreślona: przychód w wyniku")]
     assert len(notes) == 1, basis_notes(m)
+    # zwroty i anulowane sa poza wynikiem: nota nie moze ich podawac jako przyczyny
+    assert "zwrot" not in notes[0].casefold() and "anulow" not in notes[0].casefold(), notes[0]
     md = render_ecommerce_markdown({**_payload(), "narrative": template_narrative("ecommerce_demo", m)}, m)
     assert md.count(md_text(notes[0])) == 1
 
@@ -825,4 +828,44 @@ def test_missing_status_column_warning_matches_the_report(tmp_path):
     status = [w for w in rep.warnings if "Brak kolumny statusu" in w]
     assert len(status) == 1 and "niepotwierdzone" in status[0], rep.warnings
     assert "przyjęto „zrealizowane”" not in status[0]
+    assert not any("completed" in g for g in rep.generated), rep.generated
     assert transform_ecommerce(records).orders_completed == 0
+
+
+def test_missing_cost_gives_only_the_profit_note(tmp_path):
+    m = transform_ecommerce(_load(tmp_path, ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;;;0%;Zrealizowane"])[0])
+    assert m.profit_total is None and m.margin_pct is None
+    notes = basis_notes(m)
+    assert sum(n.startswith("Zysk i marża nieokreślone") for n in notes) == 1, notes
+    assert not any(n.startswith("Marża nieokreślona") for n in notes), notes
+
+
+def test_practical_conclusions_name_orders_to_check_only_when_there_are_losses(tmp_path):
+    clean, _, _ = _metrics(tmp_path, _rows(_span(AUG3, AUG9), export=EXP_AUG))
+    assert basis_notes(clean) and not clean.loss_review
+    prak = render_ecommerce_markdown(_payload(), clean).split("## PRAKTYCZNE WNIOSKI")[1]
+    assert "- Ograniczenia wniosków: sekcja „Podstawa wniosków” wyżej." in prak
+    assert "zamówienia do sprawdzenia" not in prak
+    loss = transform_ecommerce(_load(tmp_path, ["Z-1;03.08.2026;Towar;Inne;1;100,00 zł;120,00 zł;;0%;Zrealizowane"])[0])
+    assert loss.loss_review
+    prak = render_ecommerce_markdown(_payload(), loss).split("## PRAKTYCZNE WNIOSKI")[1]
+    assert "- Ograniczenia wniosków i zamówienia do sprawdzenia: sekcja „Podstawa wniosków” wyżej." in prak
+
+
+def test_weekly_margin_without_value_is_explained_under_the_table(tmp_path):
+    rows = (["K-1;05.08.2026;Towar;Inne;1;-300,00 zł;-240,00 zł;;0%;Zrealizowane"]
+            + _rows(_span(AUG10, AUG16)))
+    m = transform_ecommerce(_load(tmp_path, rows)[0])
+    assert any(w["margin_pct"] is None for w in m.weekly) and m.margin_pct is not None
+    weekly = render_ecommerce_markdown(_payload(), m).split("## Tydzień do tygodnia")[1].split("## Top kategorie")[0]
+    assert "_n/d — tydzień bez dodatniego przychodu" in weekly
+    full = transform_ecommerce(_load(tmp_path, _rows(_span(AUG3, AUG9)) + _rows(_span(AUG10, AUG16)))[0])
+    assert all(w["margin_pct"] is not None for w in full.weekly)
+    assert "_n/d — tydzień" not in render_ecommerce_markdown(_payload(), full)
+
+
+def test_skipped_row_is_named_skipped_in_the_export_range_warning(tmp_path):
+    rows = _rows(_span(AUG3, AUG9), export=EXP_AUG) + [";;Razem;;;700,00 zł;;;;;" + ";".join(EXP_AUG)]
+    _, rep = _load(tmp_path, rows, header=EXP_HEADER)
+    rng = [w for w in rep.warnings if w.startswith("Zakres eksportu niepotwierdzony")]
+    assert len(rng) == 1 and "pominiętych" in rng[0] and "odrzuconych" not in rng[0], rep.warnings

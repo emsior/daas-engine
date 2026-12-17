@@ -50,15 +50,16 @@ def basis_notes(m: EcommerceMetrics) -> list[str]:
     """Powody wstrzymania wnioskow (PL), te same w JSON (`basis_notes`) i w sekcji \"Podstawa wnioskow\" (Markdown,
     HTML). Streszczenie szablonowe do nich odsyla zamiast powtarzac je slowo w slowo.
 
-    Kazde "n/d" zysku albo marzy i brak porownania tydzien do tygodnia ma tu swoj powod. Pusta lista = raport ma
-    podstawe do porownan, ktore pokazuje. Porady o rabatach raport nie formuluje nigdy."""
+    Kazde "n/d" zysku albo marzy calego wyniku i brak porownania tydzien do tygodnia ma tu swoj powod; "n/d" w tabelach
+    tygodni i kategorii objasniaja przypisy pod tymi tabelami. Pusta lista = raport ma podstawe do porownan, ktore
+    pokazuje. Porady o rabatach raport nie formuluje nigdy."""
     notes: list[str] = []
     if m.profit_total is None:
         notes.append(f"Zysk i marża nieokreślone: {m.rows_cost_missing} wierszy wyniku bez kosztu i zysku "
                      "(brak danych, nie zero) — uzupełnij koszty w eksporcie.")
     elif m.margin_pct is None:
-        notes.append(f"Marża nieokreślona: przychód w wyniku {pln(m.revenue_total)} nie jest dodatni (np. korekty "
-                     "albo zwroty znoszą sprzedaż), więc marży nie da się policzyć.")
+        notes.append(f"Marża nieokreślona: przychód w wyniku {pln(m.revenue_total)} nie jest dodatni (w wyniku nie "
+                     "ma sprzedaży albo korekty z ujemnym przychodem ją znoszą), więc marży nie da się policzyć.")
     if m.loss_review:
         r = m.loss_review
         notes.append(f"Do sprawdzenia: {loss_orders_pl(r['known_loss_orders'])} z ustalonym kosztem, łącznie "

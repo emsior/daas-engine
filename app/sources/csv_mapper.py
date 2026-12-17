@@ -402,14 +402,14 @@ def export_coverage_from_columns(raw: pd.DataFrame, rows_in: int, out: pd.DataFr
     """Potwierdzony zakres eksportu z kolumn `export_start`/`export_end`: (od, do, powod odmowy).
 
     Potwierdzenie tylko gdy obie kolumny sa w pliku, kazdy wiersz ma te same poprawne daty ISO, od <= do,
-    zaden wiersz nie zostal odrzucony i wszystkie daty sprzedazy leza w zakresie. Brak kolumn = (None, None, None)."""
+    zaden wiersz nie zostal pominiety (takze wiersz sumy albo pusty) i wszystkie daty sprzedazy leza w zakresie. Brak kolumn = (None, None, None)."""
     present = [c for c in EXPORT_COLUMNS if c in raw.columns]
     if not present:
         return None, None, None
     if len(present) < 2:
         return None, None, f"brak kolumny {'export_end' if present == ['export_start'] else 'export_start'}"
     if len(out) != rows_in:
-        return None, None, f"{rows_in - len(out)} wierszy odrzuconych przy imporcie"
+        return None, None, f"{rows_in - len(out)} wierszy pominiętych przy imporcie"
     starts = {_iso_date(v) for v in raw["export_start"]}
     ends = {_iso_date(v) for v in raw["export_end"]}
     if None in starts or None in ends:
@@ -537,7 +537,7 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     if "status" not in out.columns:
         out["status"] = "completed"
         out["status_origin"] = "generated"
-        report.generated.append("status (=completed)")
+        report.generated.append("status (brak w pliku: bez statusu, niepotwierdzone)")
         report.warnings.append(
             "Brak kolumny statusu — wiersze w wyniku jako niepotwierdzone (bez statusu), nie jako zrealizowane; "
             "bez porównań tydzień do tygodnia.")

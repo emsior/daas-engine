@@ -12,7 +12,7 @@ DaaS Engine obsługuje elastyczne formaty plików, jednak aby raport był w 100%
 
 ### 2. Wymagane informacje w wierszach
 Plik powinien zawierać co najmniej informacje o:
-- **Identyfikatorze zamówienia** (np. `ID`, `Numer`, `Order ID`, `Nr zamowienia`): jeden wiersz na zamówienie. Powtórzony albo pusty numer wśród wierszy przyjętych do importu odrzuca cały plik bez zapisu. Wiersz pominięty za brak daty albo przychodu (np. wiersz „Razem” albo pusty wiersz z samymi separatorami) pliku nie odrzuca.
+- **Identyfikatorze zamówienia** (np. `ID`, `Numer`, `Order ID`, `Nr zamowienia`): jeden wiersz na zamówienie. Powtórzony albo pusty numer wśród wierszy przyjętych do importu odrzuca cały plik bez zapisu. Wiersz pominięty za brak daty albo przychodu (np. wiersz „Razem” albo pusty wiersz z samymi separatorami) pliku nie odrzuca, ale zakres eksportu (`export_start`/`export_end`) zostaje wtedy niepotwierdzony.
 - **Dacie transakcji** (dowolny format daty, np. `2024-03-01`, `01.03.2024`, `01/03/2024`).
 - **Przychodzie / Wartości sprzedaży** (kwota brutto lub netto, np. `1299.00`, `1 299,00 zł`).
 
@@ -31,7 +31,7 @@ Plik powinien zawierać co najmniej informacje o:
 
   Inna albo pusta wartość to status nierozpoznany: wiersz jest poza wynikiem i pokazany osobno, a wniosek brzmi
   „MARŻA NIEZWERYFIKOWANA”. Bez kolumny statusu przychód jest pokazany jako niepotwierdzony, a wniosek jako warunkowy.
-- **Zakres eksportu:** kolumny `export_start` i `export_end` z datami `RRRR-MM-DD`, takimi samymi w każdym wierszu, potwierdzają, że plik obejmuje cały okres. Zakres jest potwierdzony tylko wtedy, gdy żaden wiersz nie został odrzucony przy imporcie, początek nie jest późniejszy niż koniec, a każda sprzedaż mieści się w zakresie.
+- **Zakres eksportu:** kolumny `export_start` i `export_end` z datami `RRRR-MM-DD`, takimi samymi w każdym wierszu, potwierdzają, że plik obejmuje cały okres. Zakres jest potwierdzony tylko wtedy, gdy żaden wiersz nie został pominięty przy imporcie (także wiersz „Razem” albo pusty wiersz), początek nie jest późniejszy niż koniec, a każda sprzedaż mieści się w zakresie.
   Porównanie tydzień do tygodnia ma podstawę, gdy dodatkowo dwa ostatnie tygodnie (pon.–niedz.) leżą w całości w zakresie, sąsiadują ze sobą, zakres kończy się w niedzielę ostatniego z nich, oba mają dodatni przychód, plik ma kolumnę statusu, w tych tygodniach nie ma zamówień oczekujących ani o nierozpoznanym statusie, a wiersze w wyniku mają koszt. Eksport miesiąca, który nie kończy się w niedzielę (np. 1–30 listopada 2026), nie daje więc porównania. Bez tych warunków raport pokazuje zmiany tydzień do tygodnia z dopiskiem „bez podstawy do wniosków” i bez alertu o spadku.
 
 ### 4. Czego nie wysyłać

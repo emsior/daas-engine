@@ -93,9 +93,10 @@ async def weekly_summary(ctx: Context, run_id: RunIdArg, language: LanguageArg =
         f'1. Call get_run with run_id "{rid}" for the status, the data status and the summary metrics.',
         f'2. Call get_report with run_id "{rid}" and format "markdown" (or read the resource '
         f"daas://runs/{rid}/report.md).",
-        "3. Write exactly 5 bullet points, facts from the report only: the revenue of the period; the profit and "
-        "the margin percent, or that they are undetermined when profit_total or margin_pct in the get_run metrics "
-        "is null; the week-over-week change of revenue and margin only when wow_basis in the get_run metrics is "
+        "3. Write exactly 5 bullet points, facts from the report only: the revenue of the period; the profit, or "
+        "that it is undetermined when profit_total in the get_run metrics is null, and the margin percent, or that "
+        "it is undetermined when margin_pct is null (the profit can be known while the margin is not); the "
+        "week-over-week change of revenue and margin only when wow_basis in the get_run metrics is "
         '"ok" — otherwise that the report gives no basis for a week-over-week comparison, with the reason from '
         'its section "Podstawa wniosków" and without week-over-week numbers; the 2 categories with the largest '
         'share of revenue; the limits of the conclusions that the section "Podstawa wniosków" names (or that it '

@@ -341,6 +341,9 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         s += "\n## Tydzień do tygodnia\n\n" + _table(
             m.weekly, weekly_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1, **_coverage_format(language)},
             headers=_headers_for(weekly_cols, language))
+        if any(w.get("margin_pct") is None for w in m.weekly):
+            s += ("\n_n/d — tydzień bez dodatniego przychodu (marża nieokreślona) albo z wierszem bez kosztu "
+                  "(zysk i marża nieokreślone)._\n")
     cat_cols = ["category", "orders", "revenue", "profit", "margin_pct", "revenue_share_pct"]
     s += "\n## Top kategorie\n\n" + _table(
         m.top_categories, cat_cols, {**_MONEY_COLS, "margin_pct": _fmt_pct1, "revenue_share_pct": _fmt_pct1},
@@ -369,7 +372,8 @@ def render_ecommerce_markdown(payload: dict[str, Any], m: EcommerceMetrics, lang
         elif w["margin_delta_pp"] is not None and w["margin_delta_pp"] >= 3:
             s += f"- Marża wzrosła o {pp(w['margin_delta_pp']).lstrip('+')} ({pct(w['margin_prev'])} → {pct(w['margin_pct'])}) — do sprawdzenia, co się zmieniło (bez wniosku o przyczynie).\n"
     if basis_notes(m):
-        s += "- Ograniczenia wniosków i zamówienia do sprawdzenia: sekcja „Podstawa wniosków” wyżej.\n"
+        what = "Ograniczenia wniosków i zamówienia do sprawdzenia" if m.loss_review else "Ograniczenia wniosków"
+        s += f"- {what}: sekcja „Podstawa wniosków” wyżej.\n"
     if m.top_categories:
         top = m.top_categories[0]
         s += f"- **{md_text(top['category'])}** = {pct(top['revenue_share_pct'])} przychodu w analizowanym pliku.\n"

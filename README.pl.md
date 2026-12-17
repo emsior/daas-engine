@@ -17,7 +17,7 @@ Zbudował i rozwija Proch PC z pomocą agentów AI ([jak](docs/PROCESS.md)) · [
 
 Co liczy: przychód, koszt, marża, średnia wartość zamówienia, zwroty, top produkty i kategorie,
 porównanie tydzień do tygodnia, zamówienia stratne i anomalie — plus sekcja **PRAKTYCZNE WNIOSKI**
-z konkretnymi akcjami. Liczby pochodzą wyłącznie z Twojego pliku; nic nie jest generowane „z głowy".
+z obserwacjami z danych (bez porad). Liczby pochodzą wyłącznie z Twojego pliku; nic nie jest generowane „z głowy".
 
 Radzi sobie z realnymi polskimi eksportami: separator `;`, kwoty `1 299,00 zł`, rabaty `30%`,
 statusy `Zrealizowane / Zwrot / Anulowane`, kodowanie `cp1250`, nagłówki po polsku i angielsku. Przyjmuje CSV i XLSX (bez makr).
@@ -183,7 +183,7 @@ curl -s -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/ecommerce_demo/lat
 `run_status`: `SUCCESS` / `PARTIAL` (0 rekordów) / `FAILED` (wyjątek — nadal HTTP 200, szczegół w `error`).
 `data_status`: `LIVE_DATA` / `MOCK_DATA` / `BLOCKED_MISSING_SECRET` (brak sekretu **i** brak fixture — nie powinno się zdarzyć w repo).
 
-Mapper (`app/sources/csv_mapper.py`): aliasy PL/EN dla `order_id, date, product, category, quantity, revenue, cost, profit, discount, status`; auto-detekcja separatora (`;`/`,`/tab) i kodowania (utf-8/cp1250); liczby `1 299,00 zł` / `1,299.00` / `12,5%`; statusy `Zrealizowane/Wysłane/Zwrot/Anulowane/Oczekujące` → `completed/refunded/cancelled/pending`. Brakujące kolumny są dopełniane (`profit = revenue - cost`, `status = completed`, `category = Inne`) i raportowane w polu `generated`; `confidence` mówi, ile z kolumn kluczowych znaleziono w pliku. XLSX przechodzi tę samą ścieżkę po konwersji do CSV (limity: `docs/pilot/INPUT_REQUIREMENTS_PL.md`).
+Mapper (`app/sources/csv_mapper.py`): aliasy PL/EN dla `order_id, date, product, category, quantity, revenue, cost, profit, discount, status`; auto-detekcja separatora (`;`/`,`/tab) i kodowania (utf-8/cp1250); liczby `1 299,00 zł` / `1,299.00` / `12,5%`; statusy `Zrealizowane/Wysłane/Zwrot/Anulowane/Oczekujące` → `completed/refunded/cancelled/pending`. Brakujące kolumny są dopełniane (`profit = revenue - cost`, `category = Inne`; bez kolumny statusu wiersze trafiają do wyniku jako niepotwierdzone, bez statusu) i raportowane w polu `generated`; `confidence` mówi, ile z kolumn kluczowych znaleziono w pliku. XLSX przechodzi tę samą ścieżkę po konwersji do CSV (limity: `docs/pilot/INPUT_REQUIREMENTS_PL.md`).
 
 ---
 
@@ -277,9 +277,9 @@ Błąd sieci przy LIVE (timeout, 401, zmiana schematu API) również kończy si�
 - **anomalies** — typy: `NEGATIVE_PROFIT` (zysk < 0), `DEEP_DISCOUNT` (rabat ≥ 25%), `MARGIN_OUTLIER` (marża < mediana − 2·MAD w kategorii), `REVENUE_OUTLIER` (przychód > Q3 + 1.5·IQR).
 - **top_categories** — przychód, zysk, marża, udział w przychodzie; **top_products** — top 5 po przychodzie.
 - **weekly** (v0.3) — agregacja per tydzień ISO (pon–nd): zamówienia, przychód, zysk, marża, AOV, liczba dni z danymi.
-- **wow** (v0.3) — ostatni tydzień vs poprzedni: delta przychodu %, zysku %, marży (pp), zamówień; flaga `partial_week`, gdy ostatni tydzień jest niepełny. `null`, gdy w pliku jest mniej niż 2 tygodnie. **wow_basis** mówi, czy porównanie ma podstawę: `ok` albo kod pierwszego niespełnionego warunku (`no_comparison`, `export_coverage_unconfirmed`, `weeks_not_adjacent`, `non_positive_revenue`, `partial_week`, `last_week_not_range_end`, `unverified_data`). W odpowiedzi `POST /run` pola `metrics.wow`, `metrics.wow_basis` i `metrics.weeks_in_data`; IF w n8n zgłasza alert tylko przy `wow_basis` `ok` i `partial_week` równym `false`. W raporcie linia tydzień do tygodnia stoi pod sekcją „Podstawa wniosków”; bez podstawy ma dopisek „bez podstawy do wniosków”, a PRAKTYCZNE WNIOSKI nie zawierają wtedy akcji tydzień do tygodnia.
+- **wow** (v0.3) — ostatni tydzień vs poprzedni: delta przychodu %, zysku %, marży (pp), zamówień; flaga `partial_week`, gdy ostatni tydzień jest niepełny. `null`, gdy w pliku jest mniej niż 2 tygodnie. **wow_basis** mówi, czy porównanie ma podstawę: `ok` albo kod pierwszego niespełnionego warunku (`no_comparison`, `export_coverage_unconfirmed`, `weeks_not_adjacent`, `non_positive_revenue`, `partial_week`, `last_week_not_range_end`, `unverified_data`). W odpowiedzi `POST /run` pola `metrics.wow`, `metrics.wow_basis` i `metrics.weeks_in_data`; IF w n8n zgłasza alert tylko przy `wow_basis` `ok` i `partial_week` równym `false`. W raporcie linia tydzień do tygodnia stoi pod sekcją „Podstawa wniosków”; bez podstawy ma dopisek „bez podstawy do wniosków”, a PRAKTYCZNE WNIOSKI nie zawierają wtedy zmian tydzień do tygodnia.
 
-Raport Markdown kończy się sekcją **PRAKTYCZNE WNIOSKI**: fakty z pliku i akcje tydzień do tygodnia tylko przy `wow_basis` `ok`; bez porad o rabatach, dostawcach i zwrotach.
+Raport Markdown kończy się sekcją **PRAKTYCZNE WNIOSKI**: fakty z pliku; zmiany tydzień do tygodnia tylko przy `wow_basis` `ok`, bez wniosku o przyczynie; bez porad o rabatach, dostawcach i zwrotach.
 
 ### Streszczenie (narrative)
 Raport zaczyna się od 3-5 zdań streszczenia. Domyślnie pisze je deterministyczny szablon z policzonych metryk (`narrative_source: TEMPLATE`). Streszczenie przez model (`NARRATIVE_MODEL`, domyślnie `claude-sonnet-4-5`) jest **opt-in**: wymaga zgody (`DAAS_LLM_NARRATIVE=true` w trybie `selfhost`, ustawienie organizacji `llm_narrative` w trybie `cloud`) oraz `ANTHROPIC_API_KEY`; sam klucz niczego nie włącza. Raport `ecommerce_demo` z danych klienta (`LIVE_DATA`) zawsze używa szablonu, niezależnie od zgody: model pisze tylko dla danych przykładowych i pozostałych pipeline'ów. Zasada: **LLM nie liczy** — dostaje policzone metryki i ma je tylko opisać; treść nie jest weryfikowana z danymi, więc czytaj ją jak szkic. Raport oznacza takie streszczenie jako wygenerowane przez model (`narrative_source: LLM`).

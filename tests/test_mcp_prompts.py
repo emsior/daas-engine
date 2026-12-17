@@ -110,6 +110,9 @@ def test_weekly_summary_inserts_the_run_and_the_rules(world: World):
     # fakty bez porad; zmiana tydzien do tygodnia tylko przy wow_basis "ok", jak w raporcie
     assert "wow_basis" in text and "Podstawa wniosków" in text and "Do not give advice" in text
     assert "recommendation" not in result["description"].lower() and "1 recommendation" not in text
+    assert 'only when wow_basis in the get_run metrics is "ok"' in text and "largest share of revenue" in text
+    # zysk i marza osobno: marza bywa nieokreslona przy znanym zysku (przychod wyniku nie jest dodatni)
+    assert "undetermined when profit_total" in text and "undetermined when margin_pct" in text
     assert_rules(text)
     english = prompt_text(get_prompt(world.client, world.a.api_key, "weekly_summary",
                                      {"run_id": world.first_run_id, "language": "en"}))

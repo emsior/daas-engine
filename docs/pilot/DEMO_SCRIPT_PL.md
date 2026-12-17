@@ -28,7 +28,7 @@
      w wierszach, czy zakres eksportu jest potwierdzony i czego raport nie wnioskuje.
   3. **Metryki zbiorcze:** przychód, koszt, zysk, marża; liczby zamówień sumują się do wszystkich zamówień w pliku.
   4. **Zamówienia stratne i anomalie:** pozycje do sprawdzenia; raport nie twierdzi, że stratę spowodował rabat.
-  5. **Tydzień do tygodnia:** tabela tygodni; porównanie i akcje tylko wtedy, gdy plik potwierdza zakres eksportu
+  5. **Tydzień do tygodnia:** tabela tygodni; porównanie tylko wtedy, gdy plik potwierdza zakres eksportu
      i oba tygodnie są pełne (inaczej dopisek „bez podstawy do wniosków”).
   6. **PRAKTYCZNE WNIOSKI:** fakty z pliku (udział największej kategorii, liczba zwrotów), bez porad o rabatach,
      dostawcach i zwrotach.
