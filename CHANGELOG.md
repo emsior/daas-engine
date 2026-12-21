@@ -2,6 +2,27 @@
 
 All notable changes to DaaS Engine. Dates are merge dates (Europe/Warsaw).
 
+## [Unreleased]
+
+### Security
+
+- `selfhost`: the Apify token and the Discord webhook address no longer reach the logs. For these two calls the
+  address in the `HTTP Request:` line of the `httpx` logger keeps only the scheme and host, and the warning after a
+  failed call names the exception type (for an Apify error response also its HTTP status) instead of the exception
+  message. If logs from earlier versions were kept or shared outside the server, revoke the old Apify token and
+  delete the old Discord webhook, then put the new values in `APIFY_TOKEN` and `DISCORD_WEBHOOK_URL`.
+- The cockpit's server-side session check uses `API_INTERNAL_ORIGIN`, or `NEXT_PUBLIC_API_ORIGIN` when the former
+  is empty, and only if that value is an absolute http(s) address; otherwise it skips the check and logs a
+  configuration error once per process. Paths under `/api/` are outside the cockpit proxy, and the check is
+  cancelled together with the browser's request (the 3-second limit stays). `deploy/compose.yml` sets
+  `API_INTERNAL_ORIGIN`; set it yourself when the cockpit runs outside Compose and was built with an empty
+  `NEXT_PUBLIC_API_ORIGIN` (the `web/Dockerfile` default; see `docs/DEPLOY.md`).
+
+### Fixed
+
+- `POST /api/v1/auth/magic-link` reuses the browser's sign-in nonce cookie only when its whole value has the
+  expected format; any other value is replaced with a fresh nonce.
+
 ## [2.0.0] — 2026-12-17
 
 Hardening and cloud release. One code base, two modes (`DAAS_MODE=selfhost|cloud`). Behaviour changes in
