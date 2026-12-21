@@ -8,7 +8,7 @@ Weekly KPI reports from CSV/XLSX sales exports. FastAPI + DuckDB engine, Next.js
 
 A client sends a CSV or XLSX export; the engine maps the columns of a sales export, loads it into DuckDB, computes KPIs and anomalies, and returns a ready-to-send HTML report with week-over-week deltas and a plain-language summary.
 
-**Status:** v2.0 on main, release pending (the only tag is v1.0.0). Cloud mode (`DAAS_MODE=cloud`, multi-organization): web cockpit, REST API, e-mail magic-link sign-in, organization roles, weekly export reminders with auto-run on upload, built-in MCP server with OAuth 2.1. The cockpit, sign-in, roles, reminders and OAuth need `DAAS_MODE=cloud`; the default mode is `selfhost`. **Stack:** Python 3.11+ (CI: 3.11, 3.12, 3.13) · FastAPI · pandas · DuckDB · Next.js · Docker
+**Status:** v2.0.0 released (tag `v2.0.0`, 17.12.2026). Cloud mode (`DAAS_MODE=cloud`, multi-organization): web cockpit, REST API, e-mail magic-link sign-in, organization roles, weekly export reminders with auto-run on upload, built-in MCP server with OAuth 2.1. The cockpit, sign-in, roles, reminders and OAuth need `DAAS_MODE=cloud`; the default mode is `selfhost`. **Stack:** Python 3.11+ (CI: 3.11, 3.12, 3.13) · FastAPI · pandas · DuckDB · Next.js · Docker
 
 Built and maintained by Proch PC with AI coding agents ([how](docs/PROCESS.md)) · [MIT](LICENSE)
 
@@ -16,7 +16,7 @@ Built and maintained by Proch PC with AI coding agents ([how](docs/PROCESS.md)) 
 
 *[Polski README →](README.pl.md)*
 
-![HTML report generated from a client file (client_export_pl.csv): KPIs, margin, loss-making orders, anomalies and a "practical takeaways" section](docs/demo_report.png)
+![HTML report generated from a client file (client_export_pl.csv): summary, the verdict "preliminary margin (incl. pending)" and the "basis for conclusions" section that lists which amounts enter the result](docs/demo_report.png)
 
 ---
 
@@ -94,7 +94,7 @@ docker compose up --build
 
 The DuckDB database and generated reports land in `./runtime/` (host volume). Import a workflow in n8n via **Workflows → Import from file**:
 
-- `n8n/daas_workflow.json` — scheduled run (Monday 07:00) of both pipelines, formatting and an alert branch. The alert fires on a failed run, missing data, or a **week-over-week revenue drop of 15% or more, or a margin drop of 3 percentage points or more**.
+- `n8n/daas_workflow.json` — scheduled run (Monday 07:00) of both pipelines, formatting and an alert branch. The alert fires on a failed run, missing data, or a **week-over-week revenue drop of 15% or more, or a margin drop of 3 percentage points or more**. The week-over-week part needs a basis (`wow_basis` `ok`): the export range confirmed by the optional `export_start` and `export_end` columns and two full adjacent weeks with verified rows; without it the report shows the deltas marked as having no basis and no alert fires.
 - `n8n/daas_client_report.json` — client file → report over a webhook (upload → run → link to the HTML report).
 - `n8n/pilot_workflow.json` — scheduled run with a `/health` gate, a Notion log entry and a Slack alert on failure; set the environment variables `NOTION_DAAS_DB_ID`, `SLACK_ALERT_CHANNEL` and `DAAS_APP_URL` for it.
 

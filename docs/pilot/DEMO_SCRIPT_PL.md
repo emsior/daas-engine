@@ -22,10 +22,16 @@
 ### Krok 4: Prezentacja raportu HTML (2 min)
 - Raport otwiera się w kokpicie (ramka izolowana); można go pobrać jako HTML, Markdown lub JSON.
 - Omówienie sekcji:
-  1. **KPI:** Przychód łączny, Koszt, Czysty Zysk, Średnia Marża %.
-  2. **Wykryte Anomalie:** Zamówienia z marżą ujemną (np. zbyt duży rabat łączony).
-  3. **Wnioski praktyczne:** Rekomendacje dla zespołu sprzedaży.
-  4. **Dynamika WoW:** Zmiana przychodu i marży w stosunku do poprzedniego tygodnia.
+  1. **WNIOSEK:** werdykt marży z kwotą, która go uzasadnia (np. „MARŻA WSTĘPNA (W TYM OCZEKUJĄCE)”, gdy w wyniku są
+     zamówienia oczekujące).
+  2. **Podstawa wniosków:** które kwoty wchodzą do wyniku (zrealizowane, oczekujące, bez statusu), skąd jest koszt
+     w wierszach, czy zakres eksportu jest potwierdzony i czego raport nie wnioskuje.
+  3. **Metryki zbiorcze:** przychód, koszt, zysk, marża; liczby zamówień sumują się do wszystkich zamówień w pliku.
+  4. **Zamówienia stratne i anomalie:** pozycje do sprawdzenia; raport nie twierdzi, że stratę spowodował rabat.
+  5. **Tydzień do tygodnia:** tabela tygodni; porównanie tylko wtedy, gdy plik potwierdza zakres eksportu
+     i oba tygodnie są pełne (inaczej dopisek „bez podstawy do wniosków”).
+  6. **PRAKTYCZNE WNIOSKI:** fakty z pliku (udział największej kategorii, liczba zwrotów), bez porad o rabatach,
+     dostawcach i zwrotach.
 - Blok **Sprawdź sam**: skrót SHA-256 pobranego pliku liczony w przeglądarce; plik nie jest wysyłany na serwer.
 
 ### Krok 5: Zamknięcie i propozycja pilota (1 min)

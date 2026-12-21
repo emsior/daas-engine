@@ -57,8 +57,17 @@ def test_korekta_nie_jest_zamowieniem_stratnym():
     assert all(a["revenue"] >= 0 for a in m.anomalies)
 
 
-def test_same_ujemne_daja_skonczone_metryki():
+def test_same_ujemne_bez_kosztu_nie_udaja_zysku():
+    """Korekty bez kolumny kosztu: przychod jest znany, zysk nie (NULL, nie 0) — regula 'bez udawania zera'."""
     out, _ = map_dataframe(_frame(["-10", "-20"]))
+    m = transform_ecommerce(out.to_dict(orient="records"))
+    assert m.revenue_total == pytest.approx(-30.0)
+    assert m.profit_total is None
+    assert m.rows_cost_missing == 2
+
+
+def test_same_ujemne_z_jawnym_zerowym_kosztem_daja_skonczone_metryki():
+    out, _ = map_dataframe(_frame(["-10", "-20"], ["0", "0"]))
     m = transform_ecommerce(out.to_dict(orient="records"))
     assert m.revenue_total == pytest.approx(-30.0)
     assert m.profit_total == pytest.approx(-30.0)
