@@ -3,7 +3,7 @@
 This repository is built by AI coding agents working for one human owner. This page says who does what,
 what evidence a change needs, and which parts are enforced by tooling and which only by practice.
 
-Last checked: 2026-11-16.
+Last checked: 2026-11-16. The Audit and Dependabot entries were added on 2026-12-01.
 
 ## Roles
 
@@ -48,6 +48,15 @@ commands with results and date, a CI link and the commit SHA.
   scanner over the checked-out tree and over the lines added in the pushed or proposed commit range, against the
   project's vocabulary and privacy policy for public files. It takes the scanner and its allowlist from the base
   commit when the base has them, so a pull request cannot approve its own exception.
+- **Audit** ([`.github/workflows/audit.yml`](../.github/workflows/audit.yml)) runs `pip-audit` and `npm audit`
+  (production dependencies only) every Monday at 05:17 UTC on `main`, on demand, and on pull requests that change
+  the workflow file, with the same commands as `ci.yml`. A new advisory in a pinned production dependency (for npm:
+  high or critical) fails a scheduled run within a week even when no pull request is open. Its jobs are not required
+  checks.
+- **Dependabot** ([`.github/dependabot.yml`](../.github/dependabot.yml)) opens weekly update pull requests on Mondays
+  for pip, GitHub Actions, Docker and npm. For the cockpit, the `web-deps` group takes only minor and patch updates,
+  `@playwright/test` is left out of the group, and major updates of TypeScript, ESLint and jsdom are ignored until
+  their blockers go away; the reasons are in the file.
 - **pre-commit** ([`.pre-commit-config.yaml`](../.pre-commit-config.yaml)) with gitleaks, ruff and a few file checks
   is optional: each clone installs it, or runs it by hand. CI runs gitleaks and ruff on its own either way.
 
@@ -68,3 +77,5 @@ self-reported record; the full review notes are kept outside the repository.
 - The evidence format and the result block are conventions; no check validates them.
 - pre-commit runs only where someone has installed or started it.
 - The owner's consent step for pushes runs on the owner's machine, outside this repository.
+- The weekly `Audit` run depends on GitHub's scheduler: in a public repository GitHub disables scheduled workflows
+  after 60 days without activity, and a failed scheduled run notifies a single user.
