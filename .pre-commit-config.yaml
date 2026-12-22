@@ -8,7 +8,7 @@ repos:
       - id: gitleaks # blokuje commit z tokenem/kluczem
         args: ["--config", ".gitleaks.toml"]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 44b5042edab9382aba712eed4f9c7bab7a3d6a3e  # frozen: v0.17.0
+    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4  # frozen: v0.17.7
     hooks:
       - id: ruff-check
         args: [--fix]
