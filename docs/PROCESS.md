@@ -3,7 +3,7 @@
 This repository is built by AI coding agents working for one human owner. This page says who does what,
 what evidence a change needs, and which parts are enforced by tooling and which only by practice.
 
-Last checked: 2026-11-16.
+Last checked: 2026-11-16. The Dependabot entry was added on 2026-12-22.
 
 ## Roles
 
@@ -48,6 +48,10 @@ commands with results and date, a CI link and the commit SHA.
   scanner over the checked-out tree and over the lines added in the pushed or proposed commit range, against the
   project's vocabulary and privacy policy for public files. It takes the scanner and its allowlist from the base
   commit when the base has them, so a pull request cannot approve its own exception.
+- **Dependabot** ([`.github/dependabot.yml`](../.github/dependabot.yml)) opens weekly update pull requests on Mondays
+  for pip, GitHub Actions, Docker and npm. For the cockpit, the `web-deps` group takes only minor and patch updates,
+  `@playwright/test` is left out of the group, and major updates of TypeScript, ESLint and jsdom are ignored until
+  their blockers go away; the reasons are in the file.
 - **pre-commit** ([`.pre-commit-config.yaml`](../.pre-commit-config.yaml)) with gitleaks, ruff and a few file checks
   is optional: each clone installs it, or runs it by hand. CI runs gitleaks and ruff on its own either way.
 
