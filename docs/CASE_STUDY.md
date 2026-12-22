@@ -62,13 +62,17 @@ Three figures, as the report prints them:
 | Marża | Margin | 30,26 % | Profit ÷ revenue of the same 13 orders. |
 | Średni rabat | Average discount | 8,46 % | Mean of the per-order discount of the same 13 orders. |
 
-One of the report's own "practical takeaways" lines:
+The verdict line reads **MARŻA WSTĘPNA (W TYM OCZEKUJĄCE)**, "preliminary margin (incl. pending)", because one pending order is part of the result.
 
-> Zablokuj rabaty > 20% na **Regał biurowy** — każde takie zamówienie kończy się stratą.
+The section "Podstawa wniosków" (basis for conclusions) says what the file does not support. One of its lines:
 
-It means: block discounts above 20% on this product, because such orders are sold at a loss. The line is fixed text in [`app/reporting/generator.py`](../app/reporting/generator.py): the 20% threshold and the wording do not come from the data. Only the product does: it is the product of the order with the largest loss. In this file one order shows it: order `2026/08/0009` had a 40 % discount and a profit of -50,60.
+> Do sprawdzenia: 2 zamówienia stratne z ustalonym kosztem, łącznie -66,35; z rabatem > 20%: 2 (-66,35). Współwystępowanie straty i rabatu nie dowodzi przyczyny — raport nie formułuje porady o rabatach.
 
-Statuses are treated differently. The report counts 12 completed, 1 refunded and 1 cancelled order. The mapper reads `Wysłane` as completed, so the 12 are 11 `Zrealizowane` rows plus 1 `Wysłane` row. The 15th order is `Oczekujące` (pending). It is in none of the three counts and still counts toward revenue. The revenue of 7 255,95 equals the 15 rows minus the `Zwrot` row (349,00) and the `Anulowane` row (178,00). The rules are in [`app/transforms/ecommerce_transform.py`](../app/transforms/ecommerce_transform.py) and [`app/sources/csv_mapper.py`](../app/sources/csv_mapper.py).
+It means: two loss-making orders with a known cost, -66,35 in total, are there to check, and both had a discount above 20%. A loss and a discount on the same order do not prove that the discount caused the loss, so the report gives no advice on discounts. The orders are `2026/08/0009` (discount 40 %, profit -50,60) and `2026/08/0013` (discount 25 %, profit -15,75).
+
+The same section says that the week-over-week deltas have no basis here. The file has no `export_start` and `export_end` columns, so the range of the export is unconfirmed and its first and last weeks may be incomplete. The report still prints the deltas and marks them as having no basis. The texts are built in [`app/reporting/narrative.py`](../app/reporting/narrative.py).
+
+Statuses are treated differently. The report counts 12 completed, 1 pending, 1 refunded and 1 cancelled order. The mapper reads `Wysłane` as completed, so the 12 are 11 `Zrealizowane` rows plus 1 `Wysłane` row. The pending order (`Oczekujące`) counts toward revenue, and the report shows its part separately: 199,00 of 7 255,95. The revenue of 7 255,95 equals the 15 rows minus the `Zwrot` row (349,00) and the `Anulowane` row (178,00). The rules are in [`app/transforms/ecommerce_transform.py`](../app/transforms/ecommerce_transform.py) and [`app/sources/csv_mapper.py`](../app/sources/csv_mapper.py).
 
 ## Two design decisions
 
@@ -86,7 +90,7 @@ Statuses are treated differently. The report counts 12 completed, 1 refunded and
 
 ## Reproduce it
 
-From a fresh clone, Python 3.12.3, run on 2026-11-30:
+From a fresh clone, Python 3.12.3, run on 2026-12-22:
 
 ```bash
 python3.12 -m venv .venv && . .venv/bin/activate
