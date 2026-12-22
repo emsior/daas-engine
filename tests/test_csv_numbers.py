@@ -58,7 +58,9 @@ def test_nieczytelny_przychod_pomijany_z_ostrzezeniem_o_formacie():
 
 def test_nieczytelny_koszt_nie_jest_cicho_zerem():
     out, rep = map_dataframe(_frame(kwota=["100", "200"], koszt=["40", "dwadziescia"]))
-    assert out["cost"].tolist() == [40.0, 0.0]
+    assert out["cost"].isna().tolist() == [False, True]          # brak, nie 0
+    assert out["cost"].iloc[0] == 40.0
+    assert out["cost_origin"].tolist() == ["source", "missing"]
     assert any("koszt" in w and "nie da się" in w and "1" in w for w in rep.warnings)
 
 

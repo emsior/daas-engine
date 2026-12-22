@@ -16,10 +16,10 @@ nie „czy to ładniejszy kod".
 Jeden kod, dwa tryby (`DAAS_MODE`): `selfhost` (jedna organizacja `default`, klucz z `DAAS_API_KEY`, n8n, trasy legacy)
 i `cloud` (wiele organizacji, kokpit www, klucze API per organizacja, zadania asynchroniczne, limity planów).
 
-## Status: v2.0 na `main`, wydanie w przygotowaniu (bez tagu)
+## Status: v2.0.0 wydane (tag `v2.0.0`, 17.12.2026)
 
-- Kod 2.0.0 jest na `main` od scalenia PR #13 (18.10.2026; gałąź `claude/saas-2026-10` scalona). Wydania 2.0 jeszcze nie ma:
-  jedyny tag to `v1.0.0`, w `CHANGELOG.md` sekcja `[2.0.0] — Unreleased`. Bieżące prace idą na gałęziach roboczych i przez PR.
+- Kod 2.0.0 jest na `main` od scalenia PR #13 (18.10.2026; gałąź `claude/saas-2026-10` scalona). Wydanie: tag `v2.0.0` (17.12.2026) na scaleniu PR
+  z datą wydania, po PR #52 (bramka 0: wiarygodność raportu); w `CHANGELOG.md` sekcja `[2.0.0] — 2026-12-17`. Bieżące prace idą na gałęziach roboczych i przez PR.
 - Code freeze z v1.0.0 **uchylony poleceniem właściciela 09.10.2026** (`AGENTS.md`, zasada 8). Pozostałe zasady bez zmian.
 - Zakres 2.0 (kontrakt: SPEC_v2 poza repo): hardening (klucz API na trasach, bind, policy, escapowanie raportów, narracja LLM opt-in),
   control plane + tenancy, API v1, kokpit `web/`, `deploy/`, CI (web, e2e, lighthouse, pip-audit), dokumentacja.
@@ -42,8 +42,8 @@ i `cloud` (wiele organizacji, kokpit www, klucze API per organizacja, zadania as
 | Zależności Pythona | `requirements.lock`, `requirements-dev.lock` (pip-tools, hashe SHA-256; `--require-hashes`); wpisy tylko-Windows/poza-Windows dopisuje `tools/lock_windows_pins.py` |
 | Agenci AI (MCP) | `mcp` 2.3 (oficjalne SDK): `POST /mcp`, Streamable HTTP bezstanowy + JSON, klucz API jako Bearer, 13 narzędzi (w tym `upload_xlsx` — skoroszyt jako base64 — i `start_run` z okresem `period_from`/`period_to`) + 4 zasoby (szablony `daas://`, `resources/list` z 20 najnowszymi raportami) + 3 prompty w `app/mcp_server/`; OAuth 2.1 dla konektorów ChatGPT/Claude (serwer autoryzacji z SDK + `app/control/oauth.py`, zgoda w kokpicie `/oauth/consent`, tylko cloud); `docs/MCP.md` |
 | Harmonogram | `app/control/schedule.py` (pętla w lifespanie, tylko cloud), `app/control/notifications.py` (mail i wiadomość na czacie po runie: Slack / Teams / JSON, payloady w `app/control/chat_messages.py`, wysyłka `post_json` z `webhooks.py` z ochroną SSRF), `GET/PUT /orgs/{id}/schedule` (adres webhooka czatu tylko do zapisu, w odpowiedzi maska), Alembic `0004`, `0005` |
-| Testy | pytest, pełny przebieg 8–10 min; uruchamiany na Linuksie (CI) i na Windows; Vitest w `web/`. Liczba w README („2,600+”) jest przybliżona: zebrane 2 648 na `f6f8e26` w dniu 16.11.2026. Stanem bazowym jest ostatni zielony przebieg CI na `main` |
-| CI | GitHub Actions: `test` (3.11, 3.12, 3.13), `security` (gitleaks, semgrep, zizmor, pip-audit), `web`, `e2e`, `lighthouse`, `docker`; Dependabot (pip, actions, docker, npm); akcje przypięte do SHA |
+| Testy | pytest, pełny przebieg 8–10 min; uruchamiany na Linuksie (CI) i na Windows; Vitest w `web/`. Liczba w README („2,600+”) jest przybliżona: zebrane 2 738 na `85176be` w dniu 17.12.2026 (2 736 passed, 2 skipped). Stanem bazowym jest ostatni zielony przebieg CI na `main` |
+| CI | GitHub Actions: `test` (3.11, 3.12, 3.13), `security` (gitleaks, semgrep, zizmor, pip-audit), `web`, `e2e`, `lighthouse`, `docker`; Dependabot (pip, actions, docker, npm; w `web/` grupa `web-deps` tylko minor i patch, `@playwright/test` osobno, wersje główne TypeScript, ESLint i jsdom w `ignore`); akcje przypięte do SHA |
 | CI poza SQLite i Chromium | `postgres`: PostgreSQL 16 z obrazu `ubuntu-24.04`, `tests/test_postgres.py` (migracje, `FOR UPDATE` przy dwóch sesjach, SAVEPOINT), `asyncpg` z `requirements-postgres.lock`; `e2e-browsers`: Firefox po http, WebKit po https (`E2E_TLS=1`) |
 
 ⚠ **Od 2.0 w repo jest JavaScript**: `web/` ma własny `package.json` i `package-lock.json`. Reszta repo (poza `web/`) to Python.
@@ -57,7 +57,7 @@ pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -
 python -m pytest -p no:cacheprovider      # addopts=-q już jest: nie dodawaj drugiego -q (znika podsumowanie)
 pip install --require-hashes -r requirements-postgres.lock   # asyncpg: testy na Postgresie i control plane na Postgresie
 DAAS_TEST_POSTGRES_URL=postgresql+asyncpg://<rola z CREATEDB>:<hasło>@127.0.0.1:5432/postgres python -m pytest tests/test_postgres.py -p no:cacheprovider   # bez URL-a: 1 skipped
-ruff check app tests                      # ta sama wersja co w CI (0.17.0)
+ruff check app tests                      # ta sama wersja co w CI (0.17.7)
 python -m app.main                        # API na 127.0.0.1:8000; selfhost wymaga DAAS_API_KEY, cloud wymaga DAAS_SECRET_KEY
 python -m app.cli migrate | migrate-runtime | create-org --name ... --owner-email ... | set-plan --org ... --plan free|pro|selfhost
 python tools/export_openapi.py            # odświeża docs/openapi.json (test pilnuje aktualności)
@@ -94,7 +94,7 @@ cloud:    POST /api/v1/orgs/{id}/uploads → POST .../jobs (202) → GET .../job
 selfhost: POST /upload → POST /run → GET /reports/{pipeline}/latest?fmt=html      (trasy legacy, tylko selfhost)
 ```
 
-- `ecommerce_demo` — przychód, koszt, marża, tydzień-do-tygodnia (`weekly` + `wow`) z akcjami wyprowadzonymi z delt;
+- `ecommerce_demo` — przychód, koszt, marża, tydzień-do-tygodnia (`weekly` + `wow`) z obserwacjami z delt (bez porad);
   alert n8n przy spadku przychodu ≥ 15% albo marży ≥ 3 p.p.
 - `cs2_demo` — esports statistics (FACEIT API albo fixture).
 - `uksc_evidence` — kolektor artefaktów + raport statusu UKSC/NIS2: kolektor PowerShell (read-only) → paczka JSON z hashami →
@@ -121,7 +121,9 @@ selfhost: POST /upload → POST /run → GET /reports/{pipeline}/latest?fmt=html
 | `pip-compile` na Linuksie gubi markery środowiska (pakiety tylko-Windows znikają, `uvloop` traci `sys_platform != "win32"`) | po każdym `pip-compile` uruchom `python tools/lock_windows_pins.py`; locki kompiluj na Pythonie 3.11 (minimum projektu) |
 | SDK `mcp`: `session_manager.run()` da się wejść tylko raz | `create_app` buduje nowy serwer MCP dla każdej aplikacji (`app.state.mcp`); lifespan wchodzi w `run()` tylko przy `DAAS_MCP_ENABLED=true` |
 | Strefy czasowe harmonogramu (`zoneinfo`) | Linux bierze bazę IANA z systemu (`/usr/share/zoneinfo`; obraz `python:3.12-slim` ma pakiet `tzdata`), Windows z pakietu `tzdata` w locku (marker `sys_platform == "win32"`). Bez bazy `available_timezones()` jest puste i każdy `PUT .../schedule` dostaje `422` na `timezone` — test `test_timezone_validation_uses_the_iana_database` to wykrywa. Nie usuwaj `tzdata` z obrazu ani z locka |
+| Scalenie PR przez API z sesji agenta wpisuje jako autora commita nazwę z profilu GitHub właściciela (OPSEC, reguła `name` na `/identity`, czerwony check na `main`; tak było przy PR #52) | PR scala właściciel w interfejsie GitHub; znalezisko w opublikowanej historii = wyjątek w `.opsec-history-allow` tylko z decyzją właściciela |
 | Windows: otwartego pliku nie da się usunąć (błąd współdzielenia, WinError 32), a bity trybu 0600 nic nie znaczą | pliki tymczasowe uploadu usuwa `remove_quietly` (ponowienia, reszta dla `cleanup_stale_tmp`); po timeoucie XLSX wątek dostaje `XLSX_CANCEL_GRACE_SEC` na zamknięcie pliku; pliki z sekretami tworzy `app/core/private_files.open_private` (DACL przez `icacls`). Podproces w testach startuje ze środowiskiem z `tests/support.minimal_subprocess_env` (`SYSTEMROOT` itd.) |
+| Wersje narzędzi przypięte ręcznie w `ci.yml`: `pip-audit==2.10.1` oraz `NODE_VERSION`/`NODE_SHA256` w czterech jobach; Dependabot ich nie podbija | przy zmianie wersji zmienić wszystkie miejsca w jednym commicie; podniesienie Node do 22.22.2+ w linii 22 (w linii 24: 24.15.0+) usuwa przeszkodę dla jsdom 30+, więc wtedy usunąć wpis `jsdom` z `ignore` w `.github/dependabot.yml` (wpisy `typescript` i `eslint`: przy migracji) |
 
 ## Co jest zrobione (nie buduj tego drugi raz)
 

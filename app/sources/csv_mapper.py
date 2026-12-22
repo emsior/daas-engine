@@ -15,6 +15,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 import numpy as np
@@ -108,7 +109,9 @@ def _split_accounting(s: str) -> tuple[str, str] | None:
 
 
 def _norm(s: str) -> str:
-    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode()
+    # "ł" nie rozkłada się w NFKD i ginął przy kodowaniu do ASCII ("Wysłane" -> "wysane", "Nieopłacone" -> "nieopacone")
+    s = str(s).replace("ł", "l").replace("Ł", "L")
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
     return _NORM_RE.sub("", s.lower())
 
 
@@ -257,6 +260,17 @@ def normalize_status_series(col: pd.Series) -> pd.Series:
     return filled.map(lookup).astype(object)
 
 
+def status_recognized_series(col: pd.Series) -> pd.Series:
+    """True tam, gdzie surowy status jest w `STATUS_MAP`; pusta komorka i nieznany napis -> False.
+
+    `normalize_status_series` zostaje bez zmian (nieznane -> "completed"); `map_dataframe` uzywa tej maski,
+    zeby nierozpoznanego statusu NIE liczyc jako zrealizowanego (status "unknown", poza wynikiem).
+    """
+    values = col.where(col.notna(), None)
+    lookup = {v: v is not None and _norm(str(v)) in STATUS_MAP for v in pd.unique(values)}
+    return pd.Series([lookup[v] for v in values], index=col.index, dtype=bool)
+
+
 #: Formaty dat probowane jawnie, w kolejnosci czestosci w eksportach klientow.
 #: Jawny format omija heurystyke `dayfirst`, ktora przy datach ISO generowala
 #: UserWarning przy kazdym uruchomieniu i mogla rozjechac dzien z miesiacem.
@@ -369,11 +383,63 @@ def detect_mapping(columns: list[str]) -> tuple[dict[str, str], list[str]]:
     return mapping, [c for c in columns if c not in used]
 
 
+#: Opcjonalne kolumny potwierdzajace zakres eksportu (tylko te pelne nazwy, daty ISO RRRR-MM-DD).
+EXPORT_COLUMNS: tuple[str, str] = ("export_start", "export_end")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _iso_date(value: Any) -> date | None:
+    text = "" if value is None or (isinstance(value, float) and math.isnan(value)) else str(value).strip()
+    if not _ISO_DATE.fullmatch(text):
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def export_coverage_from_columns(raw: pd.DataFrame, rows_in: int, out: pd.DataFrame) -> tuple[date | None, date | None, str | None]:
+    """Potwierdzony zakres eksportu z kolumn `export_start`/`export_end`: (od, do, powod odmowy).
+
+    Potwierdzenie tylko gdy obie kolumny sa w pliku, kazdy wiersz ma te same poprawne daty ISO, od <= do,
+    zaden wiersz nie zostal pominiety (takze wiersz sumy albo pusty) i wszystkie daty sprzedazy leza w zakresie. Brak kolumn = (None, None, None)."""
+    present = [c for c in EXPORT_COLUMNS if c in raw.columns]
+    if not present:
+        return None, None, None
+    if len(present) < 2:
+        return None, None, f"brak kolumny {'export_end' if present == ['export_start'] else 'export_start'}"
+    if len(out) != rows_in:
+        return None, None, f"{rows_in - len(out)} wierszy pominiętych przy imporcie"
+    starts = {_iso_date(v) for v in raw["export_start"]}
+    ends = {_iso_date(v) for v in raw["export_end"]}
+    if None in starts or None in ends:
+        return None, None, "puste albo nieczytelne daty (wymagany format RRRR-MM-DD)"
+    if len(starts) != 1 or len(ends) != 1:
+        return None, None, "różne daty w wierszach"
+    start, end = starts.pop(), ends.pop()
+    if start > end:
+        return None, None, "początek po końcu"
+    if len(out) and (min(out["date"]) < start or max(out["date"]) > end):
+        return None, None, "daty sprzedaży poza zakresem"
+    return start, end, None
+
+
+#: Statusy, ktorych kwoty wchodza do wyniku (jak `REVENUE_STATUSES` w `app.transforms.ecommerce_transform`).
+RESULT_STATUSES: frozenset[str] = frozenset({"completed", "pending"})
+
+
+class AmbiguousImportError(ValueError):
+    """Pliku nie da sie odczytac jednoznacznie (np. powtorzone numery zamowien). Komunikat bez identyfikatorow."""
+
+
 def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     report = MappingReport(rows_in=int(len(df)))
-    df = df.copy()
+    # wlasny indeks 0..n-1: maski liczone przed pominieciem wierszy wybieraja potem wiersze po etykiecie,
+    # a powtorzone etykiety z indeksu wywolujacego (np. sklejone ramki) zwielokrotnilyby wiersze
+    df = df.reset_index(drop=True)
     df.columns = [str(c).strip() for c in df.columns]
-    mapping, unmapped = detect_mapping(list(df.columns))
+    export_raw = df[[c for c in EXPORT_COLUMNS if c in df.columns]].copy()
+    mapping, unmapped = detect_mapping([c for c in df.columns if c not in EXPORT_COLUMNS])
     report.mapping, report.unmapped_columns = mapping, unmapped
 
     out = pd.DataFrame(index=df.index)
@@ -407,9 +473,15 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
                     "odczytano jako liczbę całkowitą z grupami tysięcy.")
 
     # --- dopełnienia ---
+    # kolumna numeru jest w pliku: pusta komorka (takze sama spacja) to niejasny wiersz, nie "nan" ani "".
+    # Maska liczona przed zamiana na tekst; sprawdzana dopiero na wierszach przyjetych do importu (nizej),
+    # zeby wiersz sumy albo pusty wiersz z eksportu, pomijany za brak daty lub przychodu, nie odrzucal pliku.
+    blank_id = pd.Series(False, index=out.index)
     if "order_id" not in out.columns:
         out["order_id"] = [f"ROW-{i+1:05d}" for i in range(len(out))]
         report.generated.append("order_id")
+    else:
+        blank_id = out["order_id"].isna() | out["order_id"].map(lambda v: isinstance(v, str) and not v.strip())
     out["order_id"] = out["order_id"].astype(str).str.strip()
 
     if "quantity" not in out.columns:
@@ -426,20 +498,33 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     out["product"] = out["product"].fillna("Produkt").astype(str).str.strip()
     out["category"] = out["category"].fillna("Inne").astype(str).str.strip().replace("", "Inne")
 
-    if "cost" not in out.columns:
-        if "profit" in out.columns:
-            out["cost"] = out["revenue"] - out["profit"]
-            report.generated.append("cost (= revenue - profit)")
-        else:
-            out["cost"] = 0.0
-            report.generated.append("cost (=0, brak danych o koszcie)")
-            report.warnings.append("Brak kolumny kosztu — marża = 100%, traktuj zysk jako przychód.")
-    out["cost"] = out["cost"].fillna(0.0)
+    # Pochodzenie kosztu i zysku PER WIERSZ: brak danych != jawne zero != koszt odzyskany z zysku zrodlowego.
+    # Wiersz bez kosztu i bez zysku zostaje z pustym kosztem i zyskiem (None -> NULL w DuckDB), nie z zerem:
+    # raport pokazuje wtedy zysk i marze jako n/d.
+    none = pd.Series(False, index=out.index)
+    cost_given = out["cost"].notna() if "cost" in out.columns else none
+    profit_given = out["profit"].notna() if "profit" in out.columns else none
+    recovered = ~cost_given & profit_given
+    out["cost_origin"] = "missing"
+    out.loc[cost_given, "cost_origin"] = "source"
+    if "cost" in out.columns:
+        out.loc[cost_given & out["cost"].eq(0), "cost_origin"] = "explicit_zero"
+    out.loc[recovered, "cost_origin"] = "derived_from_profit"
+    out["profit_origin"] = "missing"
+    out.loc[profit_given, "profit_origin"] = "source"
+    out.loc[~profit_given & cost_given, "profit_origin"] = "derived"
 
+    if "cost" not in out.columns:
+        out["cost"] = float("nan")
+        report.generated.append("cost (= revenue - profit)" if "profit" in out.columns else "cost (brak danych)")
     if "profit" not in out.columns:
-        out["profit"] = out["revenue"] - out["cost"]
-        report.generated.append("profit (= revenue - cost)")
-    out["profit"] = out["profit"].fillna(out["revenue"] - out["cost"])
+        out["profit"] = float("nan")
+        if "cost" in mapping:
+            report.generated.append("profit (= revenue - cost)")
+    # pusta komorka kosztu przy podanym zysku: koszt odzyskany z zysku zrodlowego; odwrotnie zysk z kosztu
+    out.loc[recovered, "cost"] = out.loc[recovered, "revenue"] - out.loc[recovered, "profit"]
+    derived_profit = ~profit_given & cost_given
+    out.loc[derived_profit, "profit"] = out.loc[derived_profit, "revenue"] - out.loc[derived_profit, "cost"]
 
     if "discount" not in out.columns:
         out["discount"] = 0.0
@@ -448,10 +533,21 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     out.loc[out["discount"] > 1, "discount"] = out.loc[out["discount"] > 1, "discount"] / 100.0
     out["discount"] = out["discount"].clip(0, 1)
 
+    out["status_origin"] = "source"
     if "status" not in out.columns:
         out["status"] = "completed"
-        report.generated.append("status (=completed)")
-    out["status"] = normalize_status_series(out["status"])
+        out["status_origin"] = "generated"
+        report.generated.append("status (brak w pliku: bez statusu, niepotwierdzone)")
+        report.warnings.append(
+            "Brak kolumny statusu — wiersze w wyniku jako niepotwierdzone (bez statusu), nie jako zrealizowane; "
+            "bez porównań tydzień do tygodnia.")
+        out["status"] = normalize_status_series(out["status"])
+    else:
+        recognized = status_recognized_series(out["status"])
+        out["status"] = normalize_status_series(out["status"])
+        # nierozpoznany (albo pusty) status NIE jest zrealizowanym: poza wynikiem, liczony osobno;
+        # ostrzezenie liczone nizej, po pominieciu wierszy bez daty i przychodu
+        out.loc[~recognized, "status"] = "unknown"
 
     # --- daty ---
     parsed_dates, date_info = parse_dates_ex(out["date"])
@@ -478,15 +574,43 @@ def map_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, MappingReport]:
     if neg_rev:
         report.warnings.append(f"{neg_rev} wierszy z ujemnym przychodem (korekty/zwroty) — uwzględnione")
 
-    dup = int(out["order_id"].duplicated().sum())
-    if dup:
-        report.warnings.append(f"{dup} zduplikowanych order_id — zachowano pierwsze wystąpienie.")
-        out = out.drop_duplicates("order_id", keep="first")
+    # Ostrzezenia o wierszach liczone po pominieciu wierszy bez daty i przychodu (np. wiersz sumy z eksportu).
+    unknown = int(out["status"].eq("unknown").sum())
+    if unknown:
+        report.warnings.append(f"{unknown} wierszy z nierozpoznanym statusem — poza wynikiem, pokazane osobno.")
+    # Brak kosztu i zysku tylko w wierszach wyniku (zrealizowane, oczekujace i wiersze pliku bez kolumny statusu):
+    # zwrot, anulowane i nierozpoznany status sa poza wynikiem, wiec nie zmieniaja zysku ani marzy.
+    no_cost = int((out["cost_origin"].eq("missing") & out["status"].isin(RESULT_STATUSES)).sum())
+    if no_cost:
+        report.warnings.append(
+            f"{no_cost} wierszy wyniku bez kosztu i zysku — koszt i zysk tych wierszy pozostają puste; "
+            "zysk i marża wyniku, który je obejmuje, są nieokreślone (n/d).")
 
+    blank = blank_id.loc[out.index]
+    if blank.any():
+        raise AmbiguousImportError(
+            f"{int(blank.sum())} wierszy ma pusty numer zamówienia — nie wiadomo, do którego zamówienia "
+            "należą. Plik odrzucony bez zapisu: uzupełnij numery albo usuń kolumnę numeru zamówienia.")
+
+    # Powtorzony numer zamowienia: pozycja jednego zamowienia czy zdublowany wiersz — z pliku nie da sie
+    # tego ustalic, a kazdy wybor (pierwszy, ostatni, suma) zmienia wynik. Plik odrzucony przed zapisem.
+    dup_rows = out["order_id"].duplicated(keep=False)
+    if dup_rows.any():
+        raise AmbiguousImportError(
+            f"{int(dup_rows.sum())} wierszy ma powtórzony numer zamówienia "
+            f"({int(out.loc[dup_rows, 'order_id'].nunique())} numerów) — nie wiadomo, czy to pozycje jednego "
+            "zamówienia, czy zdublowane wiersze. Plik odrzucony bez zapisu: wyeksportuj jeden wiersz na zamówienie "
+            "albo usuń zdublowane wiersze.")
+
+    start, end, refused = export_coverage_from_columns(export_raw, report.rows_in, out)
+    out["export_start"], out["export_end"] = start, end
+    if refused:
+        report.warnings.append(f"Zakres eksportu niepotwierdzony ({refused}) — bez porównań tydzień do tygodnia.")
     report.rows_out = int(len(out))
     core = ["order_id", "date", "product", "revenue", "cost", "status"]
     report.confidence = round(sum(1 for c in core if c in mapping) / len(core), 2)
-    cols = ["order_id", "date", "product", "category", "quantity", "revenue", "cost", "profit", "discount", "status"]
+    cols = ["order_id", "date", "product", "category", "quantity", "revenue", "cost", "profit", "discount", "status",
+            "cost_origin", "profit_origin", "status_origin", "export_start", "export_end"]
     return out[cols].reset_index(drop=True), report
 
 

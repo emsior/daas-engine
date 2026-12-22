@@ -179,7 +179,9 @@ class PipelineRunner:
             # widza te same rekordy); zero rekordow po filtrze = istniejaca sciezka `no_records`
             src = _filter_period(src, *period)
         n = self.db.write_ecommerce_orders(run_id, src.records, src.data_status.value)
-        return src, transform_ecommerce(src.records), n
+        # filtr okresu runu NIE potwierdza zakresu eksportu: potwierdzaja go tylko kolumny export_start/export_end
+        # pliku (transform_ecommerce, wow_basis "export_coverage_unconfirmed" bez nich)
+        return src, transform_ecommerce(src.records, period=period), n
 
     def _run_uksc(self, run_id: str, force_mock: bool, source_path: str | None,
                   client_name: str | None) -> tuple[SourceResult, Any, int]:
