@@ -26,6 +26,8 @@ Built and maintained by Proch PC with AI coding agents ([how](docs/PROCESS.md)) 
 | pip (no Docker) | Linux or macOS, Python 3.11+ (`python3`; many systems have no `python`) | [pip quickstart](#quickstart--pip-no-docker) |
 | Windows | Python, no Docker | [Windows](#windows) |
 
+Every quickstart starts with `git clone`; skip that line if you already have the repository.
+
 ---
 
 ## What you get
@@ -59,7 +61,7 @@ Design constraints that shaped it:
 ## Quickstart — Docker Compose (cloud, one VPS)
 
 ```bash
-git clone https://github.com/emsior/daas-engine.git && cd daas-engine   # already in the clone: skip this line
+git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 cd deploy
 ./gen-env.sh --domain reports.example.com     # creates .env with random secrets (never overwrites)
 docker compose build
@@ -92,8 +94,13 @@ DAAS_COOKIE_SECURE=false
 ## Quickstart — Docker Compose (selfhost, with n8n)
 
 ```bash
-git clone https://github.com/emsior/daas-engine.git && cd daas-engine   # already in the clone: skip this line
-cp .env.example .env          # set DAAS_API_KEY (min. 16 characters; openssl rand -hex 24) before the first start
+git clone https://github.com/emsior/daas-engine.git && cd daas-engine
+cp .env.example .env
+```
+
+Set `DAAS_API_KEY` in `.env` (min. 16 characters; `openssl rand -hex 24` prints a random one), then start:
+
+```bash
 docker compose up --build
 ```
 
@@ -111,22 +118,46 @@ The DuckDB database and generated reports land in `./runtime/` (host volume). Im
 ## Quickstart — pip (no Docker)
 
 ```bash
-git clone https://github.com/emsior/daas-engine.git && cd daas-engine   # already in the clone: skip this line
-python3 -m venv .venv && . .venv/bin/activate          # Windows: python -m venv .venv  or  py -m venv .venv; .\.venv\Scripts\Activate.ps1
-pip install --require-hashes -r requirements.lock && pip install --no-deps -e .   # tests only: requirements-dev.lock instead
-export DAAS_API_KEY="$(openssl rand -hex 24)"
-printf '%s\n' "$DAAS_API_KEY"                          # copy this value; a second terminal must export the same key
-export APP_HOST=127.0.0.1 APP_PORT=8000                # change the listen address/port here (see .env.example)
-python3 -m app.main                                    # http://$APP_HOST:$APP_PORT — leave this terminal running
+git clone https://github.com/emsior/daas-engine.git && cd daas-engine
+python3 -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
+grep -qsE '^DAAS_API_KEY=.{16,}' .env || (umask 077; python3 -c 'import secrets; print("DAAS_API_KEY=" + secrets.token_hex(24))' >> .env)
+python3 -m app.main
 ```
 
-`python3 -m app.main` binds to `APP_HOST:APP_PORT` (defaults `127.0.0.1:8000`); set those variables to change it. On Linux and macOS the interpreter is `python3` (`python` is often missing until the venv exists). After `. .venv/bin/activate`, `python` inside the venv works too. In `selfhost` a non-loopback `APP_HOST` requires `DAAS_API_KEY`. `requirements.lock` is the runtime install used above. `requirements-dev.lock` adds pytest, ruff and the other developer tools (needed for the Tests section below) and is not required to produce a report. The lockfiles install on Windows as well (the Linux-only `uvloop` is skipped by a platform marker).
+The fourth line creates the instance key: one random value in `.env` (git-ignored), written only when the file has no key yet. The server and the client block below both read it from there, so there is nothing to print or copy. A `DAAS_API_KEY` exported in the server's shell overrides `.env`.
 
-Leave the server terminal running. Local selfhost uses that instance key and the organization `default`. It does not need cloud mode, the cockpit, `create-org`, or an API v1 organization key. In a second terminal, from the repository root, export the same `DAAS_API_KEY` and follow [Selfhost legacy routes](#selfhost-legacy-routes) (sample file `data/fixtures/client_export_pl.csv`) through to `report.html`.
+`python3 -m app.main` binds to `APP_HOST:APP_PORT` (defaults `127.0.0.1:8000`); set those variables in the environment or in `.env` to change it. In `selfhost` a non-loopback `APP_HOST` requires `DAAS_API_KEY`. On Linux and macOS the interpreter is `python3` (`python` is often missing until the venv exists). `requirements.lock` is the runtime install used above. `requirements-dev.lock` adds pytest, ruff and the other developer tools (needed for the Tests section below) and is not required to produce a report. The lockfiles install on Windows as well (`uvloop` is skipped there by a platform marker).
+
+Leave the server terminal running. In a second terminal, from the repository root, run the bash block from [Selfhost legacy routes](#selfhost-legacy-routes): it uploads `data/fixtures/client_export_pl.csv`, runs the pipeline and writes `report.html`. A local report does not need cloud mode, the cockpit or `create-org`; selfhost has one organization, `default`.
 
 ### Windows
 
-`python` and `py` both work (`python -m venv .venv` or `py -m venv .venv`, then `.\.venv\Scripts\Activate.ps1`). If `Activate.ps1` is blocked: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Without Docker or a shell setup: `URUCHOM_DAAS_PYTHON.ps1` (Python check, venv, tests, server, sample upload and report in the browser). In a second PowerShell window, set the same key before any request: `$env:DAAS_API_KEY = "<the value printed in the server window>"`. The report steps are the [selfhost legacy routes](#selfhost-legacy-routes).
+Two ways, both in Windows PowerShell 5.1 or PowerShell 7. Neither changes the execution policy of the system.
+
+**Launcher.** The bypass applies to this one process:
+
+```powershell
+git clone https://github.com/emsior/daas-engine.git; cd daas-engine
+powershell -ExecutionPolicy Bypass -File .\URUCHOM_DAAS_PYTHON.ps1
+```
+
+It finds Python 3.11+, creates `.venv`, installs the developer dependencies, writes a random `DAAS_API_KEY` to `.env`, runs the whole test suite (8–10 minutes), starts the server in a minimized window, uploads the sample file and opens the report saved as `runtime\demo_report.html`.
+
+**By hand, server only.** The commands call the interpreter in `.venv` directly, so there is no `Activate.ps1` to unblock (`py -m venv .venv` works too):
+
+```powershell
+git clone https://github.com/emsior/daas-engine.git; cd daas-engine
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock
+.\.venv\Scripts\python.exe -m pip install --no-deps -e .
+if (-not (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet -ErrorAction SilentlyContinue)) {
+    .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+}
+.\.venv\Scripts\python.exe -m app.main
+```
+
+Leave that window open and run the PowerShell block from [Selfhost legacy routes](#selfhost-legacy-routes) in a second one. After the launcher the same block works too: the server is still running and the key is in `.env`.
 
 Cloud mode from source (not needed for the local report above): `DAAS_MODE=cloud DAAS_SECRET_KEY=$(openssl rand -hex 32) python3 -m app.main`, then the cockpit with `cd web && npm ci && npm run build` and `npm run dev` (details: [`web/README.md`](web/README.md)).
 
@@ -134,7 +165,7 @@ Cloud mode from source (not needed for the local report above): `DAAS_MODE=cloud
 
 ## The "client file → report" flow
 
-Cloud / API v1 (full reference: [`docs/API.md`](docs/API.md)). A local selfhost install does not use this path: there is no organization id and no `daas_...` key. For the pip quickstart or Docker Compose selfhost, skip to [Selfhost legacy routes](#selfhost-legacy-routes).
+Cloud / API v1 (full reference: [`docs/API.md`](docs/API.md)). Selfhost answers the same routes for its one organization: `ORG=default`, `KEY` = the value of `DAAS_API_KEY`. For a local report the shorter [Selfhost legacy routes](#selfhost-legacy-routes) are enough.
 
 ```bash
 export DAAS=http://127.0.0.1:8000 KEY="daas_..." ORG="01J..."      # key and organization id from the cockpit or create-org
@@ -160,44 +191,63 @@ The *Data health* screen (or `GET /api/v1/orgs/{org_id}/data-health`) tells whet
 
 ### Selfhost legacy routes
 
-Same engine, one organization `default`. Use this for a local selfhost install. The server process has `DAAS_API_KEY`; a second terminal does not, so `curl` there returns `401` and `authentication required` until you export the same value. Pip: the value printed before `python3 -m app.main`. Docker Compose selfhost: `DAAS_API_KEY` from `.env`. Run from the repository root. The first block is bash (Linux, macOS, or Git Bash). The second block is PowerShell and does not reuse the bash lines.
+Same engine, one organization `default`. Use this for a local selfhost install (pip, Docker Compose or the Windows launcher). Run the block in a second terminal, from the repository root. It reads the key from `.env`, stops at the first error and fetches the report of the run it has just made. `401` means that the server was started with a different `DAAS_API_KEY` than the one in `.env`.
+
+Linux and macOS (runs in `bash` also when your shell is zsh):
 
 ```bash
-export DAAS_API_KEY="<paste the value from the server terminal>"
+bash -eu <<'SH'
+url=http://127.0.0.1:8000
+key=$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)
+api() { curl -fsS -H "X-API-Key: $key" "$@"; }
 
 # 1. Upload a CSV or XLSX (returns the detected mapping and a ready-to-send run_payload)
-UPLOAD=$(curl -s -H "X-API-Key: $DAAS_API_KEY" -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Demo Shop" localhost:8000/upload)
-printf '%s\n' "$UPLOAD"
+upload=$(api -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Demo Shop" "$url/upload")
 # {"rows":15,"confidence":1.0,"ready":true,"mapping":{"revenue":"Wartość brutto",...},
 #  "run_payload":{"pipeline":"ecommerce_demo","upload_id":"<32 hex>","client_name":"Demo Shop"}}
-UPLOAD_ID=$(printf '%s' "$UPLOAD" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_id"])')
+payload=$(printf '%s' "$upload" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["run_payload"]))')
 
-# 2. Run (synchronous; the answer carries run_status, data_status and the report paths)
-RUN=$(curl -s -X POST localhost:8000/run -H "X-API-Key: $DAAS_API_KEY" -H "Content-Type: application/json" \
-  -d "{\"pipeline\":\"ecommerce_demo\",\"upload_id\":\"${UPLOAD_ID}\",\"client_name\":\"Demo Shop\"}")
-printf '%s\n' "$RUN"
+# 2. Run (synchronous). A failed run is also HTTP 200, so check run_status
+run=$(api -H "Content-Type: application/json" -d "$payload" "$url/run")
+run_id=$(printf '%s' "$run" | python3 -c '
+import json, sys
+run = json.load(sys.stdin)
+if run["run_status"] != "SUCCESS":
+    sys.exit("run " + run["run_status"] + ": " + str(run["error"]))
+print(run["run_id"])')
 
-# 3. Write report.html from the latest report for this pipeline (fmt: html | md | json)
-curl -s -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/ecommerce_demo/latest?fmt=html" -o report.html
-# One run instead of "latest": use this URL in place of the line above (a second -o overwrites report.html).
-# The run id is the run_id field in the JSON from step 2.
-# curl -s -H "X-API-Key: $DAAS_API_KEY" "localhost:8000/reports/run/<run_id>?fmt=html" -o report.html
+# 3. Fetch the report of this run (fmt: html | md | json)
+api "$url/reports/run/$run_id?fmt=html" -o report.html
+echo "report.html written, run $run_id"
+SH
 ```
 
-PowerShell (second window, repository root). `curl.exe` is Windows curl, not the `Invoke-WebRequest` alias named `curl`:
+Windows PowerShell 5.1 and PowerShell 7 (`curl.exe` ships with Windows 10 and 11; plain `curl` is an alias of `Invoke-WebRequest` in 5.1):
 
 ```powershell
-$env:DAAS_API_KEY = "<paste the value from the server terminal>"
-$uploadJson = curl.exe -s -H "X-API-Key: $env:DAAS_API_KEY" -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Demo Shop" "http://127.0.0.1:8000/upload"
-Write-Output $uploadJson
-$uploadId = ($uploadJson | ConvertFrom-Json).upload_id
-$payload = '{"pipeline":"ecommerce_demo","upload_id":"' + $uploadId + '","client_name":"Demo Shop"}'
-$runJson = curl.exe -s -X POST "http://127.0.0.1:8000/run" -H "X-API-Key: $env:DAAS_API_KEY" -H "Content-Type: application/json" -d $payload
-Write-Output $runJson
-curl.exe -s -H "X-API-Key: $env:DAAS_API_KEY" "http://127.0.0.1:8000/reports/ecommerce_demo/latest?fmt=html" -o report.html
+& {
+    $ErrorActionPreference = 'Stop'
+    $url = 'http://127.0.0.1:8000'
+    $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value
+    $headers = @{ 'X-API-Key' = $key }
+
+    # 1. Upload
+    $json = curl.exe -fsS -H "X-API-Key: $key" -F 'file=@data/fixtures/client_export_pl.csv' "$url/upload"
+    if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
+    $payload = ($json | ConvertFrom-Json).run_payload
+    $payload.client_name = 'Demo Shop'
+
+    # 2. Run. A failed run is also HTTP 200, so check run_status
+    $run = Invoke-RestMethod -Method Post -Uri "$url/run" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ($payload | ConvertTo-Json)
+    if ($run.run_status -ne 'SUCCESS') { throw "run $($run.run_status): $($run.error)" }
+
+    # 3. Fetch the report of this run
+    Invoke-WebRequest -UseBasicParsing -Uri "$url/reports/run/$($run.run_id)?fmt=html" -Headers $headers -OutFile report.html
+    "report.html written, run $($run.run_id)"
+}
 ```
 
-`report.html` is the file just written in the current directory (the repository root, when you ran the commands there). Open that path in a browser. On a desktop you can use `xdg-open report.html` (Linux), `open report.html` (macOS) or `Start-Process report.html` (PowerShell); a server does not need to open it. The engine also keeps a copy at `runtime/tenants/default/reports/ecommerce_demo_latest.html`. The sample file comes back as 15 rows; the Polish report shows margin `30,26 %`.
+Open `report.html` after the confirmation line: `xdg-open report.html` (Linux), `open report.html` (macOS) or `Start-Process report.html` (PowerShell); on a server there is nothing to open. The server also keeps the newest report as `runtime/tenants/default/reports/ecommerce_demo_latest.html` (route `/reports/ecommerce_demo/latest`), which the next run replaces. The sample file comes back as 15 rows; the Polish report shows the preliminary margin `30,26 %`.
 
 `run_status` is `SUCCESS` / `PARTIAL` (0 records) / `FAILED` (still HTTP 200, detail in `error`); `data_status` is `LIVE_DATA` / `MOCK_DATA` / `BLOCKED_MISSING_SECRET`. A pipeline without a file (fixture fallback) runs with just `{"pipeline":"cs2_demo"}`. The column mapper detects separators, encodings (utf-8/cp1250), Polish and English headers and amounts such as `1 299,00 zł`; XLSX goes through the same path after conversion (limits: [`docs/pilot/INPUT_REQUIREMENTS_PL.md`](docs/pilot/INPUT_REQUIREMENTS_PL.md)).
 
