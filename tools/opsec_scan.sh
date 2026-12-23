@@ -13,11 +13,10 @@ fail() {
   exit 2
 }
 
-# Keep the five existing rules. Spell multibyte letters as exact bytes, not
-# a character class: after removing NUL, UTF-16 letters retain their 01 byte.
-rules=(email vocab-a vocab-b project name)
-patterns=('mcq08[9]' 'bukmache[r]' 'bettin[g]' 'CS2Op[s]'
-  $'[Mm][Ii][Cc][Hh][Aa]([lL]|\xc5\x82|\xc5\x81|B\x01|A\x01|\x01B|\x01A)')
+# Keep the four existing rules. All patterns are ASCII, so removing NUL bytes is
+# enough to match them in UTF-16 text too.
+rules=(email vocab-a vocab-b project)
+patterns=('mcq08[9]' 'bukmache[r]' 'bettin[g]' 'CS2Op[s]')
 combined=$(IFS='|'; printf '%s' "${patterns[*]}")
 
 mode=''
@@ -41,7 +40,7 @@ if [[ -n $allowlist ]]; then
   while IFS= read -r entry || [[ -n $entry ]]; do
     entry=${entry%$'\r'}
     [[ -z $entry || $entry == \#* ]] && continue
-    [[ $entry =~ ^[0-9a-f]{40}:.+:(email|vocab-a|vocab-b|project|name)$ && $entry != *$'\t'* ]] || fail "invalid allowlist entry"
+    [[ $entry =~ ^[0-9a-f]{40}:.+:(email|vocab-a|vocab-b|project)$ && $entry != *$'\t'* ]] || fail "invalid allowlist entry"
     allowed["$entry"]=1
   done < "$allowlist"
 fi
@@ -63,17 +62,6 @@ matches() {
   local status
   { tr -d '\000' < "$1" > "$tmp/normalized"; } 2> "$tmp/errors" || fail "normalization failed"
   if grep -a -i -E -- "$2" "$tmp/normalized" > /dev/null 2> "$tmp/errors"; then
-    # UTF-16 residual A/B bytes are code units, not ASCII letters to fold.
-    # The explicit ASCII classes retain case-insensitive semantics for the name.
-    if [[ $2 == "${patterns[4]}" ]]; then
-      if grep -a -E -- "$2" "$tmp/normalized" > /dev/null 2> "$tmp/errors"; then
-        return 0
-      else
-        status=$?
-        [[ $status == 1 ]] || fail "matching failed"
-        return 1
-      fi
-    fi
     return 0
   else
     status=$?
@@ -150,15 +138,6 @@ scan_records() {
     tab=$'\t'
     expression="^[^${tab}]*${tab}[^${tab}]*${tab}[^${tab}]*${tab}.*(${patterns[$i]})"
     if grep -a -i -E -- "$expression" "$tmp/normalized-records" > "$tmp/matches" 2> "$tmp/errors"; then
-      if [[ ${rules[$i]} == name ]]; then
-        if grep -a -E -- "$expression" "$tmp/matches" > "$tmp/exact" 2> "$tmp/errors"; then
-          awk '{ print }' "$tmp/exact" > "$tmp/matches"
-        else
-          status=$?
-          [[ $status == 1 ]] || fail "content scan failed"
-          continue
-        fi
-      fi
       awk -F '\t' '{ printf "%s\t%s\n", $1, $3 }' "$tmp/matches" > "$tmp/locations"
       while IFS=$'\t' read -r sha path; do
         record "$sha" "$path" "${rules[$i]}"

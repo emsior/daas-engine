@@ -9,8 +9,9 @@ Kontekst projektu (stack, stan, pułapki środowiska) jest w `CLAUDE.md`.
    jako *esports statistics*. Zakazane są frazy z reguł słownictwa `vocab-a` i `vocab-b`
    w `tools/opsec_scan.sh` (sprawdza je CI) oraz z pełnej listy w agencie `opsec-guard`,
    trzymanym lokalnie poza repozytorium; dotyczy kodu, komentarzy, commitów, README i dokumentacji.
-2. **Zero danych osobowych właściciela.** Żadnego nazwiska, żadnego prywatnego adresu
-   e-mail w plikach, commitach ani metadanych. Marka: **PPC / prochpc.pl**.
+2. **Dane osobowe właściciela.** Imię i nazwisko są jawne (decyzja właściciela z 23.12.2026) i mogą być
+   w plikach, commitach i metadanych. Reszta danych osobowych zostaje poza repo: żadnego prywatnego
+   adresu e-mail, telefonu ani adresu. Marka: **PPC / prochpc.pl**.
    Jedyny adres kontaktowy w repo: `prochpc@gmail.com`.
 3. **Zakaz `git push`** bez wyraźnej zgody właściciela w danej sesji.
    Commit lokalny — tak. Push — nie. Push wykonuje się osobnym, świadomym krokiem.
@@ -81,9 +82,9 @@ nie wykonuj takich operacji wcale, tylko wypisz komendę do ręcznego uruchomien
 
 Wykonawcę i recenzenta wyznacza właściciel i role się zmieniają; niezmienne jest jedno: autor zmiany jej nie recenzuje (zmiany Codexa recenzuje Claude, zmiany Claude'a recenzuje Codex). Pełne reguły: globalne zasady Codexa v3 (poza repozytorium) oraz `STACK.md` w warsztacie. Publiczny opis procesu: [`docs/PROCESS.md`](docs/PROCESS.md). Skrót obowiązujący w tym repo bez wyjątków:
 
-1. **Zero nazwiska właściciela** w plikach, commitach, logach i promptach. Marka Proch PC / PPC, jedyny kontakt `prochpc@gmail.com`.
+1. **Imię i nazwisko właściciela są jawne** (decyzja z 23.12.2026, zasada 2 wyżej); innych jego danych osobowych nie wpisujesz do plików, commitów, logów ani promptów. Marka Proch PC / PPC, jedyny kontakt `prochpc@gmail.com`.
 2. **Zakazane słownictwo** (lista zakazanych fraz projektu, jak w zasadzie 1 wyżej) w kodzie, commitach, docs i nazwach plików. Wzorce sprawdza skill; lista zostaje poza repozytorium.
-3. **Git tylko po ścieżkach:** `git add <plik>`, nigdy `-A` ani `.`; nigdy `--no-verify`; nie zmieniaj `core.hooksPath`; nie przepisuj historii. Tożsamość: `user.name = PPC`, `user.email = 267137654+emsior@users.noreply.github.com`. Commit tylko gdy spec na to pozwala, na gałęzi roboczej, komunikat bez nazwiska i zakazanych fraz.
+3. **Git tylko po ścieżkach:** `git add <plik>`, nigdy `-A` ani `.`; nigdy `--no-verify`; nie zmieniaj `core.hooksPath`; nie przepisuj historii. Tożsamość: `user.name = PPC`, `user.email = 267137654+emsior@users.noreply.github.com`. Commit tylko gdy spec na to pozwala, na gałęzi roboczej, komunikat bez zakazanych fraz.
 4. **Zero pusha, publikacji i zmian `main`** — bez wyjątków; push robi właściciel osobnym krokiem.
 5. **Zero `.env`, `.secrets/`, kluczy, tokenów i danych klienta** — nie czytaj, nie cytuj, nie commituj. Dane testowe wyłącznie syntetyczne.
 6. **Sandbox:** `workspace-write`, sieć wyłączona (konfiguracja Codexa poza repozytorium). Instalacje (`pip`/`npm`/`composer`), Docker, sieć i kasowanie tylko gdy spec jawnie na to pozwala. Poza katalogiem repo nie piszesz.
