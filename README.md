@@ -166,7 +166,7 @@ if (-not (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet -Erro
 
 Leave that window open and run the PowerShell block from [Selfhost legacy routes](#selfhost-legacy-routes) in a second one. After the launcher the same block works too: the server is still running and the key is in `.env`.
 
-Cloud mode from source (not needed for the local report above): `DAAS_MODE=cloud DAAS_SECRET_KEY=$(openssl rand -hex 32) python3 -m app.main`, then the cockpit with `cd web && npm ci && npm run build` and `npm run dev` (details: [`web/README.md`](web/README.md)).
+Cloud mode from source, in bash (not needed for the local report above): `DAAS_MODE=cloud DAAS_SECRET_KEY=$(openssl rand -hex 32) DAAS_ALLOW_CONSOLE_MAIL=true python3 -m app.main`, then the cockpit with `cd web && npm ci && npm run build` and `npm run dev` (details: [`web/README.md`](web/README.md)). `DAAS_ALLOW_CONSOLE_MAIL=true` is for a trial: sign-in links are written to files in `runtime/outbox/` instead of being sent. With the default `APP_ENV=prod`, cloud mode refuses to start on the `console` mail backend without it; a real deployment sets `DAAS_EMAIL_BACKEND=smtp` instead.
 
 ---
 

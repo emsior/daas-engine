@@ -191,7 +191,7 @@ Zostaw to okno otwarte i w drugim uruchom blok PowerShell z [tras legacy selfhos
 
 n8n bez Dockera: `npx n8n` (Node 18+); w workflow podmień URL `http://app:8000/run` na `http://localhost:8000/run`.
 
-Tryb cloud ze źródeł (nie jest potrzebny do lokalnego raportu powyżej): `DAAS_MODE=cloud DAAS_SECRET_KEY=$(openssl rand -hex 32) python3 -m app.main`, kokpit: `cd web && npm ci && npm run build` (szczegóły: [`web/README.md`](web/README.md)).
+Tryb cloud ze źródeł, w bashu (nie jest potrzebny do lokalnego raportu powyżej): `DAAS_MODE=cloud DAAS_SECRET_KEY=$(openssl rand -hex 32) DAAS_ALLOW_CONSOLE_MAIL=true python3 -m app.main`, kokpit: `cd web && npm ci && npm run build` (szczegóły: [`web/README.md`](web/README.md)). `DAAS_ALLOW_CONSOLE_MAIL=true` jest na próbę: linki logowania trafiają do plików w `runtime/outbox/`, a nie na e-mail. Przy domyślnym `APP_ENV=prod` tryb cloud bez tej zmiennej nie wystartuje na poczcie `console`; wdrożenie produkcyjne ustawia zamiast niej `DAAS_EMAIL_BACKEND=smtp`.
 
 ---
 
