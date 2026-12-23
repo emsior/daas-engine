@@ -8,7 +8,9 @@ Weekly KPI reports from CSV/XLSX sales exports. FastAPI + DuckDB engine, Next.js
 
 A client sends a CSV or XLSX export; the engine maps the columns of a sales export, loads it into DuckDB, computes KPIs and anomalies, and returns a ready-to-send HTML report with week-over-week deltas and a plain-language summary.
 
-**Status:** v2.0.0 released (tag `v2.0.0`, 17.12.2026). Cloud mode (`DAAS_MODE=cloud`, multi-organization): web cockpit, REST API, e-mail magic-link sign-in, organization roles, weekly export reminders with auto-run on upload, built-in MCP server with OAuth 2.1. The cockpit, sign-in, roles, reminders and OAuth need `DAAS_MODE=cloud`; the default mode is `selfhost`. **Stack:** Python 3.11+ (CI: 3.11, 3.12, 3.13) · FastAPI · pandas · DuckDB · Next.js · Docker
+**Status:** v2.0.0, released on 23.12.2026 (tag `v2.0.0`; [release notes](https://github.com/emsior/daas-engine/releases/tag/v2.0.0), [changelog](CHANGELOG.md)).
+The default mode is `selfhost`; the web cockpit, e-mail link sign-in, organization roles, weekly export reminders and OAuth 2.1 for MCP need `DAAS_MODE=cloud`.
+**Stack:** Python 3.11+ (CI: 3.11, 3.12, 3.13) · FastAPI · pandas · DuckDB · Next.js · Docker
 
 Built and maintained by Proch PC with AI coding agents ([how](docs/PROCESS.md)) · [MIT](LICENSE)
 
@@ -165,21 +167,7 @@ Cloud mode from source (not needed for the local report above): `DAAS_MODE=cloud
 
 ## The "client file → report" flow
 
-Cloud / API v1 (full reference: [`docs/API.md`](docs/API.md)). Selfhost answers the same routes for its one organization: `ORG=default`, `KEY` = the value of `DAAS_API_KEY`. For a local report the shorter [Selfhost legacy routes](#selfhost-legacy-routes) are enough.
-
-```bash
-export DAAS=http://127.0.0.1:8000 KEY="daas_..." ORG="01J..."      # key and organization id from the cockpit or create-org
-
-# 1. Upload — returns the detected column mapping
-curl -H "X-API-Key: $KEY" -F "file=@data/fixtures/client_export_pl.csv" "$DAAS/api/v1/orgs/$ORG/uploads"
-
-# 2. Start a job with the upload id — 202 Accepted
-curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
-     -d '{"pipeline":"ecommerce_demo","upload_id":"<id from step 1>"}' "$DAAS/api/v1/orgs/$ORG/jobs"
-
-# 3. When the job has succeeded, fetch the report (fmt: html | md | json)
-curl -H "X-API-Key: $KEY" "$DAAS/api/v1/orgs/$ORG/runs/<run_id>/report?fmt=html" -o report.html
-```
+Cloud / API v1 in three calls: upload the file (`POST /api/v1/orgs/{org_id}/uploads`), start a job with the upload id (`POST /api/v1/orgs/{org_id}/jobs`, answers `202`), and when the job has succeeded fetch the report of its run (`GET /api/v1/orgs/{org_id}/runs/{run_id}/report?fmt=html`, also `md` and `json`). Selfhost answers the same routes for its one organization, `default`, with the value of `DAAS_API_KEY` as the key. The `curl` commands with example answers are in [`docs/API.md`](docs/API.md#from-file-to-report). [`docs/CASE_STUDY.md`](docs/CASE_STUDY.md) follows one sample file from upload to report and ends with a block that runs as written from a fresh clone (selfhost routes). For a local report the shorter [Selfhost legacy routes](#selfhost-legacy-routes) are enough.
 
 A machine key for this flow needs the scopes `uploads:write runs:write runs:read reports:read` — `runs:read` is required even to only upload and run, because without it the caller cannot poll the job or list the run to get the `run_id`, so the report cannot be fetched. Full scope table: [`docs/API.md`](docs/API.md#scopes-and-roles).
 

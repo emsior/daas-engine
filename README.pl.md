@@ -9,7 +9,8 @@
 **Wysyłasz eksport sprzedaży (zamówienia) w CSV/XLSX → dostajesz gotowy raport HTML.
 Co tydzień, automatycznie, bez ręcznego składania w Excelu.**
 
-**Stan:** v2.0.0 wydane (tag `v2.0.0`, 17.12.2026). Tryb cloud (`DAAS_MODE=cloud`, wiele organizacji): kokpit www, REST API, logowanie linkiem z e-maila, role w organizacji, cotygodniowe przypomnienia o eksporcie z automatycznym uruchomieniem po wgraniu pliku, wbudowany serwer MCP z OAuth 2.1. Kokpit, logowanie, role, przypomnienia i OAuth wymagają `DAAS_MODE=cloud`; domyślny tryb to `selfhost`.
+**Stan:** v2.0.0, wydane 23.12.2026 (tag `v2.0.0`; [opis wydania](https://github.com/emsior/daas-engine/releases/tag/v2.0.0), [historia zmian](CHANGELOG.md)).
+Domyślny tryb to `selfhost`; kokpit www, logowanie linkiem z e-maila, role w organizacji, cotygodniowe przypomnienia o eksporcie i OAuth 2.1 dla MCP wymagają `DAAS_MODE=cloud`.
 
 Zbudował i rozwija Proch PC z pomocą agentów AI ([jak](docs/PROCESS.md)) · [MIT](LICENSE)
 
@@ -191,21 +192,7 @@ Tryb cloud ze źródeł (nie jest potrzebny do lokalnego raportu powyżej): `DAA
 
 ## Flow „plik klienta → raport"
 
-Tryb cloud, API v1 (pełny opis: [`docs/API.md`](docs/API.md)). Selfhost odpowiada na tych samych trasach dla swojej jedynej organizacji: `ORG=default`, `KEY` = wartość `DAAS_API_KEY`. Do lokalnego raportu wystarczą krótsze [trasy legacy selfhost](#selfhost-legacy-routes).
-
-```bash
-export DAAS=http://127.0.0.1:8000 KEY="daas_..." ORG="01J..."      # klucz i id organizacji z kokpitu lub z create-org
-
-# 1. upload — zwraca wykryte mapowanie kolumn
-curl -s -H "X-API-Key: $KEY" -F "file=@data/fixtures/client_export_pl.csv" "$DAAS/api/v1/orgs/$ORG/uploads" | jq
-
-# 2. zadanie z identyfikatorem uploadu — 202 Accepted (+ nagłówek Location)
-curl -s -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
-  -d '{"pipeline":"ecommerce_demo","upload_id":"<id z kroku 1>","client_name":"Sklep Demo"}' "$DAAS/api/v1/orgs/$ORG/jobs" | jq
-
-# 3. po statusie succeeded: raport (HTML w przeglądarce / MD / JSON)
-curl -s -H "X-API-Key: $KEY" "$DAAS/api/v1/orgs/$ORG/runs/<run_id>/report?fmt=html" -o report.html
-```
+Tryb cloud, API v1, trzy wywołania: upload pliku (`POST /api/v1/orgs/{org_id}/uploads`), zadanie z identyfikatorem uploadu (`POST /api/v1/orgs/{org_id}/jobs`, odpowiedź `202`), a po statusie `succeeded` raport tego runu (`GET /api/v1/orgs/{org_id}/runs/{run_id}/report?fmt=html`, także `md` i `json`). Selfhost odpowiada na tych samych trasach dla swojej jedynej organizacji `default`, a kluczem jest wartość `DAAS_API_KEY`. Polecenia `curl` z przykładowymi odpowiedziami są w [`docs/API.md`](docs/API.md#from-file-to-report). [`docs/CASE_STUDY.md`](docs/CASE_STUDY.md) prowadzi jeden przykładowy plik od uploadu do raportu i kończy się blokiem, który na świeżym klonie działa tak, jak jest zapisany (trasy selfhost). Do lokalnego raportu wystarczą krótsze [trasy legacy selfhost](#selfhost-legacy-routes).
 
 ### Co tydzień bez klikania
 

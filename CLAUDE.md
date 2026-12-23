@@ -16,10 +16,10 @@ nie „czy to ładniejszy kod".
 Jeden kod, dwa tryby (`DAAS_MODE`): `selfhost` (jedna organizacja `default`, klucz z `DAAS_API_KEY`, n8n, trasy legacy)
 i `cloud` (wiele organizacji, kokpit www, klucze API per organizacja, zadania asynchroniczne, limity planów).
 
-## Status: v2.0.0 wydane (tag `v2.0.0`, 17.12.2026)
+## Status: v2.0.0 wydane (tag `v2.0.0`, 23.12.2026)
 
-- Kod 2.0.0 jest na `main` od scalenia PR #13 (18.10.2026; gałąź `claude/saas-2026-10` scalona). Wydanie: tag `v2.0.0` (17.12.2026) na scaleniu PR
-  z datą wydania, po PR #52 (bramka 0: wiarygodność raportu); w `CHANGELOG.md` sekcja `[2.0.0] — 2026-12-17`. Bieżące prace idą na gałęziach roboczych i przez PR.
+- Kod 2.0.0 jest na `main` od scalenia PR #13 (18.10.2026; gałąź `claude/saas-2026-10` scalona). Wydanie: tag `v2.0.0` (23.12.2026) na scaleniu PR
+  z datą wydania, po PR #52 (bramka 0: wiarygodność raportu) i PR #50 (README: od czystego klonu do pierwszego raportu); w `CHANGELOG.md` sekcja `[2.0.0] — 2026-12-23`. Bieżące prace idą na gałęziach roboczych i przez PR.
 - Code freeze z v1.0.0 **uchylony poleceniem właściciela 09.10.2026** (`AGENTS.md`, zasada 8). Pozostałe zasady bez zmian.
 - Zakres 2.0 (kontrakt: SPEC_v2 poza repo): hardening (klucz API na trasach, bind, policy, escapowanie raportów, narracja LLM opt-in),
   control plane + tenancy, API v1, kokpit `web/`, `deploy/`, CI (web, e2e, lighthouse, pip-audit), dokumentacja.

@@ -2,16 +2,7 @@
 
 All notable changes to DaaS Engine. Dates are merge dates (Europe/Warsaw).
 
-## [Unreleased]
-
-### Changed
-
-- OPSEC: the owner's first and last name are public (owner decision of 2026-12-23). `tools/opsec_scan.sh` no longer has
-  the `name` rule, so a pull request merged on GitHub under the owner's profile name no longer fails the check on `main`,
-  and `.opsec-history-allow` no longer lists `name` exceptions. The private e-mail address, the vocabulary and the
-  project rule stay blocked.
-
-## [2.0.0] — 2026-12-17
+## [2.0.0] — 2026-12-23
 
 Hardening and cloud release. One code base, two modes (`DAAS_MODE=selfhost|cloud`). Behaviour changes in
 the hardening sections are breaking for existing deployments: configure `DAAS_API_KEY` and update API
@@ -19,6 +10,10 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
 
 ### Changed
 
+- OPSEC: the owner's first and last name are public (owner decision of 2026-12-23). `tools/opsec_scan.sh` no longer has
+  the `name` rule, so a pull request merged on GitHub under the owner's profile name no longer fails the check on `main`,
+  and `.opsec-history-allow` no longer lists `name` exceptions. The private e-mail address, the vocabulary and the
+  project rule stay blocked.
 - Recovery reconciliation rejects pre-restore databases with no shared organization identifier when the restored database has organizations, including empty migrated databases, in both dry-run and apply without data or audit changes. Reconciliation is restricted operationally to the same host and the pre-restore archive from the current `restore.sh` invocation; new-host recovery and monthly drills use `--no-pre-backup` and the conservative reset procedure.
 - `restore-reconcile --apply --resolve-owner <org_id>:<user_id>` resolves ownership conflicts explicitly after confirmation with the customer's owner; the option is repeatable. Only a pre-restore owner whose restored account and membership survive reconciliation may receive `owner`, atomically with the remaining changes and a ULID-only `restore.reconcile.owner_resolved` audit event. Invalid selections and unresolved conflicts leave the database unchanged. Reports identify conflicts and pre-restore owners with restored memberships without e-mails; a missing membership remains an isolated, platform-owner decision with no recovery command to resolve it.
 - CI: OPSEC checks fail closed on scanner errors and scan the current tracked tree and PR/push range content (including merge resolutions and restorations, binary files except `*.png`/`*.mp4`, and UTF-16), file names, commit messages and author/committer identities using both policy files from the range base (bootstrap requires both files to be absent and the candidate Git blob IDs to match the owner-set `OPSEC_BOOTSTRAP_POLICY` repository variable), with commit-bound exceptions in `.opsec-history-allow`; merge additions are attributed only to non-merge origins reachable from a secondary parent that still contains the exact line or path; the workflow verifies a clean checkout of the tested SHA, records the policy blob IDs, hashes workflow names in warnings and runs on every PR `edited` event; any new exception requires an owner decision. Merge inheritance balances counts of exact line bytes within each path against all merge bases without tracking positions: relocating previously scanned identical bytes within a path produces no merge fingerprint, while additions outside that balance (extra copies, resurrected lines or paths, and new content) do; octopus merges receiving the same line from two sides and merge resolutions inside secondary branches can conservatively produce a merge fingerprint. Line bytes remain raw on every platform, including binary-mode awk and grep on Git for Windows.
@@ -202,7 +197,7 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
 - **Members.** Removing or demoting the last owner is decided atomically in one statement (`409 last_owner`), also for concurrent requests.
 - **Client address.** `deploy/Caddyfile` overwrites `X-Forwarded-For` explicitly (`header_up X-Forwarded-For {remote_host}`); verified on Caddy 2.10.2 that a forged header does not reach the API. `docs/SECURITY.md` explains when `FORWARDED_ALLOW_IPS=*` is safe.
 - **API schema.** Unused `UsageOut`, `UsageRow`, `WebhookPing` and `WebhookPingResult` removed from the OpenAPI document (the ping answer is `WebhookPingOut`).
-- **OPSEC.** Remaining owner name and statute references removed from the repository; the CI guard rejects more patterns (round 3 and `d0b1bb2`).
+- **OPSEC.** Remaining owner name and statute references removed from the repository; the CI guard rejects more patterns (round 3 and `d0b1bb2`). The `name` rule itself was dropped later (owner decision of 2026-12-23, see "Changed" above).
 - **Gitleaks.** 8 synthetic test values in the history of `tests/` are excluded by their fingerprints in `.gitleaksignore` (owner decision of 2026-10-13; no path or regex allowlist, so any new finding still fails CI). The fingerprints depend on commit hashes: merge the PR with a merge commit, not squash or rebase. The `security` job now gets past gitleaks and runs semgrep, zizmor and pip-audit again.
 
 ### Fixes after the stranger test

@@ -1,6 +1,6 @@
 # Runbook pilota: DaaS Engine Cloud na jednym VPS
 
-Część ogólna, publiczna. Opisuje, jak postawić, utrzymać i zamknąć pilota na jednym serwerze. Zakres: jedna instancja `cloud`, jeden klient pilota, VPS ok. 2 vCPU / 4 GB RAM. Dotyczy wersji z gałęzi PR „2.0.0”; przed scaleniem w miejsce `<tag>` podaj commit lub tag, który wdrażasz (po wydaniu: tag wersji).
+Część ogólna, publiczna. Opisuje, jak postawić, utrzymać i zamknąć pilota na jednym serwerze. Zakres: jedna instancja `cloud`, jeden klient pilota, VPS ok. 2 vCPU / 4 GB RAM. Dotyczy wersji 2.0.0 (tag `v2.0.0`); w miejsce `<tag>` podaj tag wersji, którą wdrażasz.
 
 Czego tu nie ma: wyboru dostawców, kosztów, danych pilota i decyzji prawnych. To zostaje po stronie operatora, poza repozytorium. Instalację, aktualizację, rollback, kopie i zmienne opisuje [`README.md`](README.md); ten plik go nie powiela, tylko uzupełnia o to, czego pilot na produkcji jeszcze potrzebuje.
 
