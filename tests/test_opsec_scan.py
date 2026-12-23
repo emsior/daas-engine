@@ -17,9 +17,9 @@ RULE_CASES = [
     ("vocab-a", "bukmache" + "r"),
     ("vocab-b", "bettin" + "g"),
     ("project", "CS2Op" + "s"),
-    ("name", "Micha" + "l"),
-    ("name", "Micha" + "ł"),
 ]
+# The owner's name is public (owner decision of 2026-12-23): no rule may match it.
+OWNER_NAMES = ["Micha" + "l", "Micha" + "ł"]
 
 
 class Repo:
@@ -164,7 +164,7 @@ def test_allowlist_binds_full_commit_path_and_rule(repo, mismatch):
     repo.commit(path="folder/sample file.txt")
     sha = base if mismatch == "sha" else hit
     path = "other.txt" if mismatch == "path" else "folder/sample file.txt"
-    rule = "name" if mismatch == "rule" else "email"
+    rule = "vocab-a" if mismatch == "rule" else "email"
     allow = repo.path / "allow.txt"
     allow.write_text(f"# TEST-exception\n{sha}:{path}:{rule}\n", encoding="utf-8")
     result = repo.scan("--range", f"{base}..HEAD", "--allowlist", "allow.txt")
@@ -278,13 +278,10 @@ def test_attributes_cannot_disable_text_scan(repo, mode):
 
 @pytest.mark.parametrize("mode", ["tree", "range"])
 @pytest.mark.parametrize("encoding,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")])
-@pytest.mark.parametrize(
-    "rule,value", [RULE_CASES[0], RULE_CASES[4], RULE_CASES[5]],
-    ids=["email", "ascii-name", "utf-name"],
-)
+@pytest.mark.parametrize("rule,value", RULE_CASES, ids=[rule for rule, _ in RULE_CASES])
 @pytest.mark.parametrize("uppercase", [False, True])
 @pytest.mark.parametrize("with_bom", [False, True], ids=["no-bom", "bom"])
-def test_utf16_matches_ascii_and_both_name_forms(
+def test_utf16_matches_every_rule(
     repo, mode, encoding, bom, rule, value, uppercase, with_bom,
 ):
     repo.env["LC_ALL"] = "C.UTF-8"
@@ -481,12 +478,12 @@ def test_merge_file_name_uses_allowlisted_origin(repo):
 def test_matching_file_name_is_redacted_even_for_content_findings(repo, mode):
     base = repo.git("rev-parse", "HEAD")
     path = "TEST-" + RULE_CASES[0][1] + ".txt"
-    hit = repo.commit(RULE_CASES[4][1] + "\n", path)
+    hit = repo.commit(RULE_CASES[1][1] + "\n", path)
     args = ("--tree",) if mode == "tree" else ("--range", f"{base}..HEAD")
     result = repo.scan(*args)
     assert result.returncode == 1, result.stderr
     prefix = name_id(repo, path) if mode == "tree" else f"{hit}:{name_id(repo, path)}"
-    assert set(result.stdout.splitlines()) == {f"{prefix}:email", f"{prefix}:name"}
+    assert set(result.stdout.splitlines()) == {f"{prefix}:email", f"{prefix}:vocab-a"}
     assert path not in result.stdout + result.stderr
     assert RULE_CASES[0][1] not in result.stdout + result.stderr
 
@@ -619,19 +616,20 @@ def test_matching_uses_byte_locale_under_utf8_caller(repo, tmp_path, mode):
     assert result.stdout.splitlines() == [expected]
 
 
-@pytest.mark.parametrize("mode", ["tree", "range"])
-@pytest.mark.parametrize("encoding,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")])
-@pytest.mark.parametrize("codepoint", [0x161, 0x162])
-@pytest.mark.parametrize("with_bom", [False, True], ids=["no-bom", "bom"])
-def test_utf16_name_does_not_fold_unrelated_character_bytes(
-    repo, mode, encoding, bom, codepoint, with_bom,
-):
+@pytest.mark.parametrize("value", OWNER_NAMES, ids=["ascii", "utf-8"])
+def test_owner_name_is_allowed_in_content_message_and_identity(repo, value):
     base = repo.git("rev-parse", "HEAD")
-    repo.commit_bytes((bom if with_bom else b"") + ("Micha" + chr(codepoint) + "\n").encode(encoding))
-    args = ("--tree",) if mode == "tree" else ("--range", f"{base}..HEAD")
-    result = repo.scan(*args)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
+    name = value + " Example"
+    head = repo.commit(name + "\n")
+    tree = repo.git("rev-parse", f"{head}^{{tree}}")
+    signed = repo.graph_commit(
+        tree, head, message="TEST-" + name,
+        identity={"GIT_AUTHOR_NAME": name, "GIT_COMMITTER_NAME": name},
+    )
+    for args in (("--tree",), ("--range", f"{base}..{signed}")):
+        result = repo.scan(*args)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == ""
 
 
 def _run_opsec_workflow(

@@ -2,6 +2,15 @@
 
 All notable changes to DaaS Engine. Dates are merge dates (Europe/Warsaw).
 
+## [Unreleased]
+
+### Changed
+
+- OPSEC: the owner's first and last name are public (owner decision of 2026-12-23). `tools/opsec_scan.sh` no longer has
+  the `name` rule, so a pull request merged on GitHub under the owner's profile name no longer fails the check on `main`,
+  and `.opsec-history-allow` no longer lists `name` exceptions. The private e-mail address, the vocabulary and the
+  project rule stay blocked.
+
 ## [2.0.0] — 2026-12-17
 
 Hardening and cloud release. One code base, two modes (`DAAS_MODE=selfhost|cloud`). Behaviour changes in
