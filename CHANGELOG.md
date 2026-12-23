@@ -2,16 +2,7 @@
 
 All notable changes to DaaS Engine. Dates are merge dates (Europe/Warsaw).
 
-## [Unreleased]
-
-### Changed
-
-- OPSEC: the owner's first and last name are public (owner decision of 2026-12-23). `tools/opsec_scan.sh` no longer has
-  the `name` rule, so a pull request merged on GitHub under the owner's profile name no longer fails the check on `main`,
-  and `.opsec-history-allow` no longer lists `name` exceptions. The private e-mail address, the vocabulary and the
-  project rule stay blocked.
-
-## [2.0.0] — 2026-12-17
+## [2.0.0] — 2026-12-23
 
 Hardening and cloud release. One code base, two modes (`DAAS_MODE=selfhost|cloud`). Behaviour changes in
 the hardening sections are breaking for existing deployments: configure `DAAS_API_KEY` and update API
@@ -19,6 +10,10 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
 
 ### Changed
 
+- OPSEC: the owner's first and last name are public (owner decision of 2026-12-23). `tools/opsec_scan.sh` no longer has
+  the `name` rule, so a pull request merged on GitHub under the owner's profile name no longer fails the check on `main`,
+  and `.opsec-history-allow` no longer lists `name` exceptions. The private e-mail address, the vocabulary and the
+  project rule stay blocked.
 - Recovery reconciliation rejects pre-restore databases with no shared organization identifier when the restored database has organizations, including empty migrated databases, in both dry-run and apply without data or audit changes. Reconciliation is restricted operationally to the same host and the pre-restore archive from the current `restore.sh` invocation; new-host recovery and monthly drills use `--no-pre-backup` and the conservative reset procedure.
 - `restore-reconcile --apply --resolve-owner <org_id>:<user_id>` resolves ownership conflicts explicitly after confirmation with the customer's owner; the option is repeatable. Only a pre-restore owner whose restored account and membership survive reconciliation may receive `owner`, atomically with the remaining changes and a ULID-only `restore.reconcile.owner_resolved` audit event. Invalid selections and unresolved conflicts leave the database unchanged. Reports identify conflicts and pre-restore owners with restored memberships without e-mails; a missing membership remains an isolated, platform-owner decision with no recovery command to resolve it.
 - CI: OPSEC checks fail closed on scanner errors and scan the current tracked tree and PR/push range content (including merge resolutions and restorations, binary files except `*.png`/`*.mp4`, and UTF-16), file names, commit messages and author/committer identities using both policy files from the range base (bootstrap requires both files to be absent and the candidate Git blob IDs to match the owner-set `OPSEC_BOOTSTRAP_POLICY` repository variable), with commit-bound exceptions in `.opsec-history-allow`; merge additions are attributed only to non-merge origins reachable from a secondary parent that still contains the exact line or path; the workflow verifies a clean checkout of the tested SHA, records the policy blob IDs, hashes workflow names in warnings and runs on every PR `edited` event; any new exception requires an owner decision. Merge inheritance balances counts of exact line bytes within each path against all merge bases without tracking positions: relocating previously scanned identical bytes within a path produces no merge fingerprint, while additions outside that balance (extra copies, resurrected lines or paths, and new content) do; octopus merges receiving the same line from two sides and merge resolutions inside secondary branches can conservatively produce a merge fingerprint. Line bytes remain raw on every platform, including binary-mode awk and grep on Git for Windows.
@@ -202,7 +197,7 @@ clients before upgrading. The `cloud` section is additive; `selfhost` keeps the 
 - **Members.** Removing or demoting the last owner is decided atomically in one statement (`409 last_owner`), also for concurrent requests.
 - **Client address.** `deploy/Caddyfile` overwrites `X-Forwarded-For` explicitly (`header_up X-Forwarded-For {remote_host}`); verified on Caddy 2.10.2 that a forged header does not reach the API. `docs/SECURITY.md` explains when `FORWARDED_ALLOW_IPS=*` is safe.
 - **API schema.** Unused `UsageOut`, `UsageRow`, `WebhookPing` and `WebhookPingResult` removed from the OpenAPI document (the ping answer is `WebhookPingOut`).
-- **OPSEC.** Remaining owner name and statute references removed from the repository; the CI guard rejects more patterns (round 3 and `d0b1bb2`).
+- **OPSEC.** Remaining owner name and statute references removed from the repository; the CI guard rejects more patterns (round 3 and `d0b1bb2`). The `name` rule itself was dropped later (owner decision of 2026-12-23, see "Changed" above).
 - **Gitleaks.** 8 synthetic test values in the history of `tests/` are excluded by their fingerprints in `.gitleaksignore` (owner decision of 2026-10-13; no path or regex allowlist, so any new finding still fails CI). The fingerprints depend on commit hashes: merge the PR with a merge commit, not squash or rebase. The `security` job now gets past gitleaks and runs semgrep, zizmor and pip-audit again.
 
 ### Fixes after the stranger test
@@ -243,6 +238,7 @@ Goal of this wave: a stranger sees within a minute which amounts enter the resul
 
 - Rate limits, the quota counter and pending webhook retries live in process memory (one worker, reset on restart).
 - Docker was not run during this change; image builds and the container smoke tests (including the read-only file system) are covered by CI and by `deploy/smoke.sh` after installation. The Caddyfile was validated with `caddy validate` and its log filter exercised on a local Caddy.
+- The root `docker-compose.yml` (selfhost with n8n) needs two manual steps that the README quickstart lists. `.env` is passed into the container, and the template value `APP_HOST=127.0.0.1` makes the API listen only inside the container, so `.env` has to say `APP_HOST=0.0.0.0`; on a Linux host the container user (UID 10001) cannot write to the bind-mounted `./runtime` until it owns that directory. Checked on 2026-12-23 on Linux (Docker Engine 29.10.2, Compose 5.8.1): with both steps a fresh clone reached the first report. The n8n container was not confirmed in that run, and Docker Desktop on macOS and Windows was not checked. `deploy/compose.yml` (cloud) passes an explicit list of variables and uses named volumes; it was not run.
 - Retention does not reach backups or the technical audit trail. The opt-in LLM summary is not checked against the data; it is never used for the `ecommerce_demo` report from customer data (see `docs/SECURITY.md`).
 - `selfhost` mode uses a single instance key and has no roles; roles exist in `cloud` mode.
 - Eight tests did not pass in a sandboxed Windows session on 17.12.2026 and are not confirmed on Windows: `test_opsec_scan.py::test_tree_clean`, `test_restore_script.py::test_backup_initial_status_error_does_not_archive`, `test_smoke_script.py::test_smoke_unreachable_api_does_not_prove_disabled_features` (bash scripts), `test_private_files.py::test_open_private_creates_an_owner_only_file`, `test_private_files.py::test_restrict_to_owner_leaves_a_single_ace`, `test_auth_v1.py::test_outbox_file_is_private`, `test_console_mail_guard.py::test_prod_console_mailer_writes_outbox_but_does_not_log_the_link` and `test_console_mail_guard.py::test_console_mailer_publishes_the_file_atomically_and_leaves_no_temp` (owner-only file permissions; the sandbox reported three access entries instead of one). None of them covers report code, and CI runs on Linux. Rerun them in a normal Windows session before processing real customer data on Windows.
