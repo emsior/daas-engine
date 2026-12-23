@@ -119,7 +119,12 @@ git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 cp .env.example .env
 ```
 
-Ustaw `DAAS_API_KEY` w `.env` (min. 16 znaków; losowy wypisze `openssl rand -hex 24`), potem uruchom:
+Przed startem, w `.env`:
+
+- ustaw `DAAS_API_KEY` (min. 16 znaków; losowy wypisze `openssl rand -hex 24`);
+- zmień `APP_HOST=127.0.0.1` na `APP_HOST=0.0.0.0`. Compose przekazuje `.env` do kontenera, a z adresem loopback API słucha tylko wewnątrz kontenera i opublikowany port nie odpowiada. Sam port jest nadal wystawiony wyłącznie na `127.0.0.1` hosta. To ustawienie jest tylko dla Docker Compose: w ścieżce bez Dockera ta sama wartość otworzyłaby API na wszystkich interfejsach hosta.
+
+Na hoście z Linuksem daj też użytkownikowi kontenera (UID 10001) prawo zapisu do katalogu danych: `sudo chown -R 10001 runtime`. Bez tego kontener API restartuje się w pętli z błędem `unable to open database file`. Oba kroki sprawdzone na Linuksie z Docker Engine 29 w dniu 23.12.2026; Docker Desktop na macOS i Windows nie był sprawdzany. Potem uruchom:
 
 ```bash
 docker compose up --build

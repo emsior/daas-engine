@@ -100,7 +100,12 @@ git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 cp .env.example .env
 ```
 
-Set `DAAS_API_KEY` in `.env` (min. 16 characters; `openssl rand -hex 24` prints a random one), then start:
+Before the start, in `.env`:
+
+- set `DAAS_API_KEY` (min. 16 characters; `openssl rand -hex 24` prints a random one);
+- change `APP_HOST=127.0.0.1` to `APP_HOST=0.0.0.0`. Compose passes `.env` into the container, and with the loopback value the API listens only inside the container, so the published port does not answer. The port itself stays published on `127.0.0.1` of the host. This is for Docker Compose only: on the pip path the same value would open the API on every interface of the host.
+
+On a Linux host, also give the container user (UID 10001) write access to the data directory: `sudo chown -R 10001 runtime`. Without it the API container restarts in a loop with `unable to open database file`. Both steps were checked on Linux with Docker Engine 29 on 23.12.2026; Docker Desktop on macOS and Windows was not checked. Then start:
 
 ```bash
 docker compose up --build
