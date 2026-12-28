@@ -117,9 +117,10 @@ DAAS_COOKIE_SECURE=false
 ```bash
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 cp .env.example .env
+chmod 600 .env
 ```
 
-Przed startem, w `.env`:
+Przed startem, w `.env` (`chmod 600` zostawia dostęp tylko Twojemu użytkownikowi, bo w pliku będzie klucz):
 
 - ustaw `DAAS_API_KEY` (min. 16 znaków; losowy wypisze `openssl rand -hex 24`);
 - zmień `APP_HOST=127.0.0.1` na `APP_HOST=0.0.0.0`. Compose przekazuje `.env` do kontenera, a z adresem loopback API słucha tylko wewnątrz kontenera i opublikowany port nie odpowiada. Sam port jest nadal wystawiony wyłącznie na `127.0.0.1` hosta. To ustawienie jest tylko dla Docker Compose: w ścieżce bez Dockera ta sama wartość otworzyłaby API na wszystkich interfejsach hosta.
@@ -151,11 +152,11 @@ Baza i raporty trafiają na hosta do `./runtime/` (wolumen).
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
-grep -qsE '^DAAS_API_KEY=.{16,}' .env || (umask 077; python3 -c 'import secrets; print("DAAS_API_KEY=" + secrets.token_hex(24))' >> .env)
+(umask 077; python3 -c 'import fcntl, re, secrets; f = open(".env", "a+", encoding="utf-8"); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
 python3 -m app.main
 ```
 
-Czwarta linia tworzy klucz instancji: jedną losową wartość w `.env` (plik jest w `.gitignore`), zapisywaną tylko wtedy, gdy klucza jeszcze tam nie ma. Serwer i blok klienta niżej czytają ją stamtąd, więc niczego nie trzeba wypisywać ani kopiować. `DAAS_API_KEY` wyeksportowany w powłoce serwera ma pierwszeństwo przed `.env`.
+Czwarta linia tworzy klucz instancji: jedną losową wartość w `.env` (plik jest w `.gitignore`), zapisywaną tylko wtedy, gdy klucza jeszcze tam nie ma; plik jest na ten moment zablokowany, więc dwa pierwsze starty naraz nie dopiszą dwóch kluczy. Serwer i blok klienta niżej czytają ją stamtąd, więc niczego nie trzeba wypisywać ani kopiować. Wyeksportowany `DAAS_API_KEY` ma pierwszeństwo przed `.env`: w serwerze i w bloku klienta.
 
 `python3 -m app.main` nasłuchuje na `APP_HOST:APP_PORT` (domyślnie `127.0.0.1:8000`); zmienisz to zmiennymi środowiska albo w `.env`. W `selfhost` adres inny niż loopback wymaga `DAAS_API_KEY`. Na Linuksie i macOS interpreter to `python3` (`python` często nie istnieje, dopóki nie ma venv). Powyżej instalowane jest `requirements.lock` (zależności uruchomieniowe). `requirements-dev.lock` dokłada pytest, ruff i pozostałe narzędzia deweloperskie (potrzebne do sekcji Testy) i nie jest potrzebny, żeby powstał raport. Locki instalują się także na Windows (`uvloop` pomija tam marker platformy).
 
@@ -181,8 +182,13 @@ git clone https://github.com/emsior/daas-engine.git; cd daas-engine
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock
 .\.venv\Scripts\python.exe -m pip install --no-deps -e .
-if (-not (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet -ErrorAction SilentlyContinue)) {
-    .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+& {
+    $lock = New-Object Threading.Mutex($false, 'daas-engine-env'); [void]$lock.WaitOne()  # dwa pierwsze starty naraz nie dopiszą dwóch kluczy
+    try {
+        if (-not ((Test-Path .env) -and (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet))) {
+            .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+        }
+    } finally { $lock.ReleaseMutex() }
 }
 .\.venv\Scripts\python.exe -m app.main
 ```
@@ -209,15 +215,15 @@ Ekran *Zdrowie danych* (albo `GET /api/v1/orgs/{org_id}/data-health`) mówi, czy
 
 ### Trasy legacy (selfhost)
 
-Ten sam silnik, jedna organizacja `default`. To ścieżka lokalnego selfhost (pip, Docker Compose albo skrypt startowy na Windows). Uruchom blok w drugim terminalu, z katalogu głównego repozytorium. Czyta klucz z `.env`, zatrzymuje się na pierwszym błędzie i pobiera raport tego runu, który przed chwilą wykonał. `401` oznacza, że serwer wystartował z innym `DAAS_API_KEY` niż ten w `.env`.
+Ten sam silnik, jedna organizacja `default`. To ścieżka lokalnego selfhost (pip, Docker Compose albo skrypt startowy na Windows). Uruchom blok w drugim terminalu, z katalogu głównego repozytorium. Bierze klucz z wyeksportowanego `DAAS_API_KEY`, a gdy go nie ma, z `.env`, w tej samej kolejności co serwer. Zatrzymuje się na pierwszym błędzie i pobiera raport tego runu, który przed chwilą wykonał. `401` oznacza, że serwer wystartował z innym kluczem niż ten, który widzi ten terminal: wyeksportuj ten sam `DAAS_API_KEY` w obu terminalach albo w żadnym.
 
 Linux i macOS (blok działa w `bash`, także gdy Twoja powłoka to zsh):
 
 ```bash
 bash -eu <<'SH'
 url=http://127.0.0.1:8000
-key=$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)
-api() { curl -fsS -H "X-API-Key: $key" "$@"; }
+key=${DAAS_API_KEY:-$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)}
+api() { printf 'X-API-Key: %s\n' "$key" | curl -fsS -H @- "$@"; }  # nagłówek przez stdin: klucza nie widać na liście procesów
 
 # 1. Upload CSV lub XLSX (zwraca wykryte mapowanie i gotowy run_payload)
 upload=$(api -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Sklep Demo" "$url/upload")
@@ -246,11 +252,13 @@ Windows PowerShell 5.1 i PowerShell 7 (`curl.exe` jest częścią Windows 10 i 1
 & {
     $ErrorActionPreference = 'Stop'
     $url = 'http://127.0.0.1:8000'
-    $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value
+    $key = $env:DAAS_API_KEY
+    if (-not $key) { $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value }
     $headers = @{ 'X-API-Key' = $key }
 
-    # 1. Upload
-    $json = curl.exe -fsS -H "X-API-Key: $key" -F 'file=@data/fixtures/client_export_pl.csv' "$url/upload"
+    # 1. Upload. Nagłówek idzie do curl przez stdin, więc klucza nie widać na liście procesów
+    # (pusta pierwsza linia przejmuje znacznik BOM, który może dodać PowerShell 5.1)
+    $json = '', "X-API-Key: $key" | curl.exe -fsS -H '@-' -F 'file=@data/fixtures/client_export_pl.csv' "$url/upload"
     if ($LASTEXITCODE -ne 0) { throw 'upload nieudany' }
     $payload = ($json | ConvertFrom-Json).run_payload
     $payload.client_name = 'Sklep Demo'

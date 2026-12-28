@@ -98,9 +98,10 @@ DAAS_COOKIE_SECURE=false
 ```bash
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 cp .env.example .env
+chmod 600 .env
 ```
 
-Before the start, in `.env`:
+Before the start, in `.env` (`chmod 600` leaves it readable for your user only, because it will hold the key):
 
 - set `DAAS_API_KEY` (min. 16 characters; `openssl rand -hex 24` prints a random one);
 - change `APP_HOST=127.0.0.1` to `APP_HOST=0.0.0.0`. Compose passes `.env` into the container, and with the loopback value the API listens only inside the container, so the published port does not answer. The port itself stays published on `127.0.0.1` of the host. This is for Docker Compose only: on the pip path the same value would open the API on every interface of the host.
@@ -128,11 +129,11 @@ The DuckDB database and generated reports land in `./runtime/` (host volume). Im
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
-grep -qsE '^DAAS_API_KEY=.{16,}' .env || (umask 077; python3 -c 'import secrets; print("DAAS_API_KEY=" + secrets.token_hex(24))' >> .env)
+(umask 077; python3 -c 'import fcntl, re, secrets; f = open(".env", "a+", encoding="utf-8"); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
 python3 -m app.main
 ```
 
-The fourth line creates the instance key: one random value in `.env` (git-ignored), written only when the file has no key yet. The server and the client block below both read it from there, so there is nothing to print or copy. A `DAAS_API_KEY` exported in the server's shell overrides `.env`.
+The fourth line creates the instance key: one random value in `.env` (git-ignored), written only when the file has no key yet; the file is locked for that moment, so two first starts cannot add two keys. The server and the client block below both read it from there, so there is nothing to print or copy. An exported `DAAS_API_KEY` overrides `.env`, in the server and in the client block.
 
 `python3 -m app.main` binds to `APP_HOST:APP_PORT` (defaults `127.0.0.1:8000`); set those variables in the environment or in `.env` to change it. In `selfhost` a non-loopback `APP_HOST` requires `DAAS_API_KEY`. On Linux and macOS the interpreter is `python3` (`python` is often missing until the venv exists). `requirements.lock` is the runtime install used above. `requirements-dev.lock` adds pytest, ruff and the other developer tools (needed for the Tests section below) and is not required to produce a report. The lockfiles install on Windows as well (`uvloop` is skipped there by a platform marker).
 
@@ -158,8 +159,13 @@ git clone https://github.com/emsior/daas-engine.git; cd daas-engine
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock
 .\.venv\Scripts\python.exe -m pip install --no-deps -e .
-if (-not (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet -ErrorAction SilentlyContinue)) {
-    .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+& {
+    $lock = New-Object Threading.Mutex($false, 'daas-engine-env'); [void]$lock.WaitOne()  # two first starts cannot add two keys
+    try {
+        if (-not ((Test-Path .env) -and (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet))) {
+            .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+        }
+    } finally { $lock.ReleaseMutex() }
 }
 .\.venv\Scripts\python.exe -m app.main
 ```
@@ -184,15 +190,15 @@ The *Data health* screen (or `GET /api/v1/orgs/{org_id}/data-health`) tells whet
 
 ### Selfhost legacy routes
 
-Same engine, one organization `default`. Use this for a local selfhost install (pip, Docker Compose or the Windows launcher). Run the block in a second terminal, from the repository root. It reads the key from `.env`, stops at the first error and fetches the report of the run it has just made. `401` means that the server was started with a different `DAAS_API_KEY` than the one in `.env`.
+Same engine, one organization `default`. Use this for a local selfhost install (pip, Docker Compose or the Windows launcher). Run the block in a second terminal, from the repository root. It takes the key from an exported `DAAS_API_KEY` and, without one, from `.env`, in the same order as the server. It stops at the first error and fetches the report of the run it has just made. `401` means that the server was started with a different key than this terminal sees: export the same `DAAS_API_KEY` in both terminals, or in neither.
 
 Linux and macOS (runs in `bash` also when your shell is zsh):
 
 ```bash
 bash -eu <<'SH'
 url=http://127.0.0.1:8000
-key=$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)
-api() { curl -fsS -H "X-API-Key: $key" "$@"; }
+key=${DAAS_API_KEY:-$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)}
+api() { printf 'X-API-Key: %s\n' "$key" | curl -fsS -H @- "$@"; }  # header on stdin: the key stays out of the process list
 
 # 1. Upload a CSV or XLSX (returns the detected mapping and a ready-to-send run_payload)
 upload=$(api -F "file=@data/fixtures/client_export_pl.csv" -F "client_name=Demo Shop" "$url/upload")
@@ -221,11 +227,13 @@ Windows PowerShell 5.1 and PowerShell 7 (`curl.exe` ships with Windows 10 and 11
 & {
     $ErrorActionPreference = 'Stop'
     $url = 'http://127.0.0.1:8000'
-    $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value
+    $key = $env:DAAS_API_KEY
+    if (-not $key) { $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value }
     $headers = @{ 'X-API-Key' = $key }
 
-    # 1. Upload
-    $json = curl.exe -fsS -H "X-API-Key: $key" -F 'file=@data/fixtures/client_export_pl.csv' "$url/upload"
+    # 1. Upload. The header goes to curl on stdin, so the key stays out of the process list
+    # (the empty first line takes the byte order mark that PowerShell 5.1 can add)
+    $json = '', "X-API-Key: $key" | curl.exe -fsS -H '@-' -F 'file=@data/fixtures/client_export_pl.csv' "$url/upload"
     if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
     $payload = ($json | ConvertFrom-Json).run_payload
     $payload.client_name = 'Demo Shop'
