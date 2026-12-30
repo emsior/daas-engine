@@ -9,7 +9,7 @@
 **Wysyłasz eksport sprzedaży (zamówienia) w CSV/XLSX → dostajesz gotowy raport HTML.
 Co tydzień, automatycznie, bez ręcznego składania w Excelu.**
 
-**Stan:** v2.0.0, wydane 23.12.2026 (tag `v2.0.0`; [opis wydania](https://github.com/emsior/daas-engine/releases/tag/v2.0.0), [historia zmian](CHANGELOG.md)).
+**Stan:** v2.0.0, wydane 30.12.2026 (tag `v2.0.0`; [opis wydania](https://github.com/emsior/daas-engine/releases/tag/v2.0.0), [historia zmian](CHANGELOG.md)).
 Domyślny tryb to `selfhost`; kokpit www, logowanie linkiem z e-maila, role w organizacji, cotygodniowe przypomnienia o eksporcie i OAuth 2.1 dla MCP wymagają `DAAS_MODE=cloud`.
 
 Zbudował i rozwija Proch PC z pomocą agentów AI ([jak](docs/PROCESS.md)) · [MIT](LICENSE)

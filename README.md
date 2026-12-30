@@ -8,7 +8,7 @@ Weekly KPI reports from CSV/XLSX sales exports. FastAPI + DuckDB engine, Next.js
 
 A client sends a CSV or XLSX export; the engine maps the columns of a sales export, loads it into DuckDB, computes KPIs and anomalies, and returns a ready-to-send HTML report with week-over-week deltas and a plain-language summary.
 
-**Status:** v2.0.0, released on 23.12.2026 (tag `v2.0.0`; [release notes](https://github.com/emsior/daas-engine/releases/tag/v2.0.0), [changelog](CHANGELOG.md)).
+**Status:** v2.0.0, released on 30.12.2026 (tag `v2.0.0`; [release notes](https://github.com/emsior/daas-engine/releases/tag/v2.0.0), [changelog](CHANGELOG.md)).
 The default mode is `selfhost`; the web cockpit, e-mail link sign-in, organization roles, weekly export reminders and OAuth 2.1 for MCP need `DAAS_MODE=cloud`.
 **Stack:** Python 3.11+ (CI: 3.11, 3.12, 3.13) · FastAPI · pandas · DuckDB · Next.js · Docker
 
