@@ -215,7 +215,7 @@ Ekran *Zdrowie danych* (albo `GET /api/v1/orgs/{org_id}/data-health`) mówi, czy
 
 ### Trasy legacy (selfhost)
 
-Ten sam silnik, jedna organizacja `default`. To ścieżka lokalnego selfhost (pip, Docker Compose albo skrypt startowy na Windows). Uruchom blok w drugim terminalu, z katalogu głównego repozytorium. Bierze klucz z wyeksportowanego `DAAS_API_KEY`, a gdy go nie ma, z `.env`, w tej samej kolejności co serwer. Z `.env` bierze ostatnią linię `DAAS_API_KEY` i czyta ją tak jak serwer: z `export` albo bez, ze spacjami wokół `=`, w cudzysłowach, z komentarzem po wartości. Zatrzymuje się na pierwszym błędzie i pobiera raport tego runu, który przed chwilą wykonał. `401` oznacza, że serwer wystartował z innym kluczem niż ten, który widzi ten terminal: wyeksportuj ten sam `DAAS_API_KEY` w obu terminalach albo w żadnym.
+Ten sam silnik, jedna organizacja `default`. To ścieżka lokalnego selfhost (pip, Docker Compose albo skrypt startowy na Windows). Uruchom blok w drugim terminalu, z katalogu głównego repozytorium. Bierze klucz z wyeksportowanego `DAAS_API_KEY`, a gdy go nie ma, z `.env`, w tej samej kolejności co serwer. Z `.env` bierze ostatnią linię `DAAS_API_KEY` i czyta ją tak jak serwer: z `export` albo bez, ze spacjami wokół `=`, w cudzysłowach, z komentarzem po wartości. Wyjątkiem jest odwołanie `${VAR}` w wartości: serwer je rozwija, a blok nie, więc przy takim kluczu wyeksportuj `DAAS_API_KEY` w tym terminalu. Zatrzymuje się na pierwszym błędzie i pobiera raport tego runu, który przed chwilą wykonał. `401` oznacza, że serwer wystartował z innym kluczem niż ten, który widzi ten terminal: wyeksportuj ten sam `DAAS_API_KEY` w obu terminalach albo w żadnym.
 
 Linux i macOS (blok działa w `bash`, także gdy Twoja powłoka to zsh):
 
@@ -226,7 +226,7 @@ key=${DAAS_API_KEY:-}
 # brak wyeksportowanego klucza: ostatnia linia DAAS_API_KEY z .env, czytana tak jak przez serwer
 [ -n "$key" ] || key=$(python3 -c '
 import re, sys
-line = re.compile(r"""\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|\x27((?:\\.|[^\x27\\])*)\x27\s*(?:#.*)?|([^\s"\x27#].*?|)(?:\s+#.*)?\s*)""")
+line = re.compile(r"""\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|\x27((?:\\.|[^\x27\\])*)\x27\s*(?:#.*)?|((?:(?<==)#|[^\s"\x27#]).*?|)(?:\s+#.*)?\s*)""")
 key = ""
 for m in filter(None, map(line.fullmatch, sys.stdin.read().splitlines())):
     key = m[3] if m[3] is not None else re.sub(r"\\([\\\x27\"])", r"\1", m[1] or m[2] or "")
@@ -263,7 +263,7 @@ Windows PowerShell 5.1 i PowerShell 7 (`curl.exe` jest częścią Windows 10 i 1
     $key = $env:DAAS_API_KEY
     if (-not $key) {
         # brak klucza w środowisku: ostatnia linia DAAS_API_KEY z .env, czytana tak jak przez serwer
-        $line = '^\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|''((?:\\.|[^''\\])*)''\s*(?:#.*)?|([^\s"''#].*?|)(?:\s+#.*)?\s*)$'
+        $line = '^\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|''((?:\\.|[^''\\])*)''\s*(?:#.*)?|((?:(?<==)#|[^\s"''#]).*?|)(?:\s+#.*)?\s*)$'
         foreach ($text in Get-Content .env) {
             $m = [regex]::Match($text, $line)
             if (-not $m.Success) { continue }
