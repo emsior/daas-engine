@@ -122,7 +122,7 @@ chmod 600 .env
 
 Przed startem, w `.env` (`chmod 600` zostawia dostęp tylko Twojemu użytkownikowi, bo w pliku będzie klucz):
 
-- ustaw `DAAS_API_KEY` (min. 16 znaków; losowy wypisze `openssl rand -hex 24`);
+- ustaw `DAAS_API_KEY` (min. 16 znaków, tylko ASCII; losowy wypisze `openssl rand -hex 24`);
 - zmień `APP_HOST=127.0.0.1` na `APP_HOST=0.0.0.0`. Compose przekazuje `.env` do kontenera, a z adresem loopback API słucha tylko wewnątrz kontenera i opublikowany port nie odpowiada. Sam port jest nadal wystawiony wyłącznie na `127.0.0.1` hosta. To ustawienie jest tylko dla Docker Compose: w ścieżce bez Dockera ta sama wartość otworzyłaby API na wszystkich interfejsach hosta.
 
 Na hoście z Linuksem daj też użytkownikowi kontenera (UID 10001) prawo zapisu do katalogu danych: `sudo chown -R 10001 runtime`. Bez tego kontener API restartuje się w pętli z błędem `unable to open database file`. Oba kroki sprawdzone na Linuksie z Docker Engine 29 w dniu 23.12.2026; Docker Desktop na macOS i Windows nie był sprawdzany. Potem uruchom:
@@ -152,7 +152,7 @@ Baza i raporty trafiają na hosta do `./runtime/` (wolumen).
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
-(umask 077; python3 -c 'import fcntl, os, re, secrets; f = open(".env", "a+", encoding="utf-8"); os.fchmod(f.fileno(), 0o600); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
+(umask 077; python3 -c 'import fcntl, os, re, secrets; f = open(".env", "a+", encoding="utf-8"); os.fchmod(f.fileno(), 0o600); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("(?im)^ *(export +)?DAAS_API_KEY *=(#| *[^ #\n]).{15,}", f.read()) or f.write("\nDAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
 python3 -m app.main
 ```
 
@@ -185,8 +185,8 @@ python -m venv .venv
 & {
     $lock = New-Object Threading.Mutex($false, 'daas-engine-env'); [void]$lock.WaitOne()  # dwa pierwsze starty naraz nie dopiszą dwóch kluczy
     try {
-        if (-not ((Test-Path .env) -and (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet))) {
-            .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+        if (-not ((Test-Path .env) -and (Select-String -Path .env -Pattern '^\s*(export\s+)?DAAS_API_KEY\s*=(#|\s*[^\s#]).{15,}' -Quiet))) {
+            '', (.\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))") | Add-Content -Encoding ascii .env
         }
     } finally { $lock.ReleaseMutex() }
 }

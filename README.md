@@ -103,7 +103,7 @@ chmod 600 .env
 
 Before the start, in `.env` (`chmod 600` leaves it readable for your user only, because it will hold the key):
 
-- set `DAAS_API_KEY` (min. 16 characters; `openssl rand -hex 24` prints a random one);
+- set `DAAS_API_KEY` (min. 16 characters, ASCII only; `openssl rand -hex 24` prints a random one);
 - change `APP_HOST=127.0.0.1` to `APP_HOST=0.0.0.0`. Compose passes `.env` into the container, and with the loopback value the API listens only inside the container, so the published port does not answer. The port itself stays published on `127.0.0.1` of the host. This is for Docker Compose only: on the pip path the same value would open the API on every interface of the host.
 
 On a Linux host, also give the container user (UID 10001) write access to the data directory: `sudo chown -R 10001 runtime`. Without it the API container restarts in a loop with `unable to open database file`. Both steps were checked on Linux with Docker Engine 29 on 23.12.2026; Docker Desktop on macOS and Windows was not checked. Then start:
@@ -129,7 +129,7 @@ The DuckDB database and generated reports land in `./runtime/` (host volume). Im
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
-(umask 077; python3 -c 'import fcntl, os, re, secrets; f = open(".env", "a+", encoding="utf-8"); os.fchmod(f.fileno(), 0o600); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
+(umask 077; python3 -c 'import fcntl, os, re, secrets; f = open(".env", "a+", encoding="utf-8"); os.fchmod(f.fileno(), 0o600); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("(?im)^ *(export +)?DAAS_API_KEY *=(#| *[^ #\n]).{15,}", f.read()) or f.write("\nDAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
 python3 -m app.main
 ```
 
@@ -162,8 +162,8 @@ python -m venv .venv
 & {
     $lock = New-Object Threading.Mutex($false, 'daas-engine-env'); [void]$lock.WaitOne()  # two first starts cannot add two keys
     try {
-        if (-not ((Test-Path .env) -and (Select-String -Path .env -Pattern '^DAAS_API_KEY=\S{16,}' -Quiet))) {
-            .\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))" | Add-Content -Encoding ascii .env
+        if (-not ((Test-Path .env) -and (Select-String -Path .env -Pattern '^\s*(export\s+)?DAAS_API_KEY\s*=(#|\s*[^\s#]).{15,}' -Quiet))) {
+            '', (.\.venv\Scripts\python.exe -c "import secrets; print('DAAS_API_KEY=' + secrets.token_hex(24))") | Add-Content -Encoding ascii .env
         }
     } finally { $lock.ReleaseMutex() }
 }
