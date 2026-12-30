@@ -129,11 +129,11 @@ The DuckDB database and generated reports land in `./runtime/` (host volume). Im
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
-(umask 077; python3 -c 'import fcntl, re, secrets; f = open(".env", "a+", encoding="utf-8"); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
+(umask 077; python3 -c 'import fcntl, os, re, secrets; f = open(".env", "a+", encoding="utf-8"); os.fchmod(f.fileno(), 0o600); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
 python3 -m app.main
 ```
 
-The fourth line creates the instance key: one random value in `.env` (git-ignored), written only when the file has no key yet; the file is locked for that moment, so two first starts cannot add two keys. The server and the client block below both read it from there, so there is nothing to print or copy. An exported `DAAS_API_KEY` overrides `.env`, in the server and in the client block.
+The fourth line creates the instance key: one random value in `.env` (git-ignored), written only when the file has no key yet; the file is locked for that moment, so two first starts cannot add two keys. Before it writes, the same line sets `.env` to mode `600` (readable for your user only), including a file that was already there with wider permissions. The server and the client block below both read it from there, so there is nothing to print or copy. An exported `DAAS_API_KEY` overrides `.env`, in the server and in the client block.
 
 `python3 -m app.main` binds to `APP_HOST:APP_PORT` (defaults `127.0.0.1:8000`); set those variables in the environment or in `.env` to change it. In `selfhost` a non-loopback `APP_HOST` requires `DAAS_API_KEY`. On Linux and macOS the interpreter is `python3` (`python` is often missing until the venv exists). `requirements.lock` is the runtime install used above. `requirements-dev.lock` adds pytest, ruff and the other developer tools (needed for the Tests section below) and is not required to produce a report. The lockfiles install on Windows as well (`uvloop` is skipped there by a platform marker).
 
@@ -190,14 +190,22 @@ The *Data health* screen (or `GET /api/v1/orgs/{org_id}/data-health`) tells whet
 
 ### Selfhost legacy routes
 
-Same engine, one organization `default`. Use this for a local selfhost install (pip, Docker Compose or the Windows launcher). Run the block in a second terminal, from the repository root. It takes the key from an exported `DAAS_API_KEY` and, without one, from `.env`, in the same order as the server. It stops at the first error and fetches the report of the run it has just made. `401` means that the server was started with a different key than this terminal sees: export the same `DAAS_API_KEY` in both terminals, or in neither.
+Same engine, one organization `default`. Use this for a local selfhost install (pip, Docker Compose or the Windows launcher). Run the block in a second terminal, from the repository root. It takes the key from an exported `DAAS_API_KEY` and, without one, from `.env`, in the same order as the server. From `.env` it takes the last `DAAS_API_KEY` line and reads it the way the server does: with or without `export`, with spaces around `=`, in quotes, with a comment after the value. A `${VAR}` reference in the value is the exception: the server expands it and the block does not, so with such a key export `DAAS_API_KEY` in this terminal. It stops at the first error and fetches the report of the run it has just made. `401` means that the server was started with a different key than this terminal sees: export the same `DAAS_API_KEY` in both terminals, or in neither.
 
 Linux and macOS (runs in `bash` also when your shell is zsh):
 
 ```bash
 bash -eu <<'SH'
 url=http://127.0.0.1:8000
-key=${DAAS_API_KEY:-$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)}
+key=${DAAS_API_KEY:-}
+# no exported key: the last DAAS_API_KEY line of .env, read the way the server reads it
+[ -n "$key" ] || key=$(python3 -c '
+import re, sys
+line = re.compile(r"""\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|\x27((?:\\.|[^\x27\\])*)\x27\s*(?:#.*)?|((?:(?<==)#|[^\s"\x27#]).*?|)(?:\s+#.*)?\s*)""")
+key = ""
+for m in filter(None, map(line.fullmatch, sys.stdin.read().splitlines())):
+    key = m[3] if m[3] is not None else re.sub(r"\\([\\\x27\"])", r"\1", m[1] or m[2] or "")
+print(key)' < .env)
 api() { printf 'X-API-Key: %s\n' "$key" | curl -fsS -H @- "$@"; }  # header on stdin: the key stays out of the process list
 
 # 1. Upload a CSV or XLSX (returns the detected mapping and a ready-to-send run_payload)
@@ -228,7 +236,15 @@ Windows PowerShell 5.1 and PowerShell 7 (`curl.exe` ships with Windows 10 and 11
     $ErrorActionPreference = 'Stop'
     $url = 'http://127.0.0.1:8000'
     $key = $env:DAAS_API_KEY
-    if (-not $key) { $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value }
+    if (-not $key) {
+        # no key in the environment: the last DAAS_API_KEY line of .env, read the way the server reads it
+        $line = '^\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|''((?:\\.|[^''\\])*)''\s*(?:#.*)?|((?:(?<==)#|[^\s"''#]).*?|)(?:\s+#.*)?\s*)$'
+        foreach ($text in Get-Content .env) {
+            $m = [regex]::Match($text, $line)
+            if (-not $m.Success) { continue }
+            $key = if ($m.Groups[3].Success) { $m.Groups[3].Value } else { ($m.Groups[1].Value + $m.Groups[2].Value) -replace '\\([\\''"])', '$1' }
+        }
+    }
     $headers = @{ 'X-API-Key' = $key }
 
     # 1. Upload. The header goes to curl on stdin, so the key stays out of the process list

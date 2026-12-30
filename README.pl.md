@@ -152,11 +152,11 @@ Baza i raporty trafiają na hosta do `./runtime/` (wolumen).
 git clone https://github.com/emsior/daas-engine.git && cd daas-engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
-(umask 077; python3 -c 'import fcntl, re, secrets; f = open(".env", "a+", encoding="utf-8"); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
+(umask 077; python3 -c 'import fcntl, os, re, secrets; f = open(".env", "a+", encoding="utf-8"); os.fchmod(f.fileno(), 0o600); fcntl.lockf(f, fcntl.LOCK_EX); f.seek(0); re.search("^DAAS_API_KEY=.{16,}", f.read(), re.M) or f.write("DAAS_API_KEY=" + secrets.token_hex(24) + "\n"); f.close()')
 python3 -m app.main
 ```
 
-Czwarta linia tworzy klucz instancji: jedną losową wartość w `.env` (plik jest w `.gitignore`), zapisywaną tylko wtedy, gdy klucza jeszcze tam nie ma; plik jest na ten moment zablokowany, więc dwa pierwsze starty naraz nie dopiszą dwóch kluczy. Serwer i blok klienta niżej czytają ją stamtąd, więc niczego nie trzeba wypisywać ani kopiować. Wyeksportowany `DAAS_API_KEY` ma pierwszeństwo przed `.env`: w serwerze i w bloku klienta.
+Czwarta linia tworzy klucz instancji: jedną losową wartość w `.env` (plik jest w `.gitignore`), zapisywaną tylko wtedy, gdy klucza jeszcze tam nie ma; plik jest na ten moment zablokowany, więc dwa pierwsze starty naraz nie dopiszą dwóch kluczy. Zanim cokolwiek zapisze, ta sama linia ustawia plikowi `.env` tryb `600` (czyta go tylko Twój użytkownik), także wtedy, gdy plik już istniał z szerszymi uprawnieniami. Serwer i blok klienta niżej czytają ją stamtąd, więc niczego nie trzeba wypisywać ani kopiować. Wyeksportowany `DAAS_API_KEY` ma pierwszeństwo przed `.env`: w serwerze i w bloku klienta.
 
 `python3 -m app.main` nasłuchuje na `APP_HOST:APP_PORT` (domyślnie `127.0.0.1:8000`); zmienisz to zmiennymi środowiska albo w `.env`. W `selfhost` adres inny niż loopback wymaga `DAAS_API_KEY`. Na Linuksie i macOS interpreter to `python3` (`python` często nie istnieje, dopóki nie ma venv). Powyżej instalowane jest `requirements.lock` (zależności uruchomieniowe). `requirements-dev.lock` dokłada pytest, ruff i pozostałe narzędzia deweloperskie (potrzebne do sekcji Testy) i nie jest potrzebny, żeby powstał raport. Locki instalują się także na Windows (`uvloop` pomija tam marker platformy).
 
@@ -215,14 +215,22 @@ Ekran *Zdrowie danych* (albo `GET /api/v1/orgs/{org_id}/data-health`) mówi, czy
 
 ### Trasy legacy (selfhost)
 
-Ten sam silnik, jedna organizacja `default`. To ścieżka lokalnego selfhost (pip, Docker Compose albo skrypt startowy na Windows). Uruchom blok w drugim terminalu, z katalogu głównego repozytorium. Bierze klucz z wyeksportowanego `DAAS_API_KEY`, a gdy go nie ma, z `.env`, w tej samej kolejności co serwer. Zatrzymuje się na pierwszym błędzie i pobiera raport tego runu, który przed chwilą wykonał. `401` oznacza, że serwer wystartował z innym kluczem niż ten, który widzi ten terminal: wyeksportuj ten sam `DAAS_API_KEY` w obu terminalach albo w żadnym.
+Ten sam silnik, jedna organizacja `default`. To ścieżka lokalnego selfhost (pip, Docker Compose albo skrypt startowy na Windows). Uruchom blok w drugim terminalu, z katalogu głównego repozytorium. Bierze klucz z wyeksportowanego `DAAS_API_KEY`, a gdy go nie ma, z `.env`, w tej samej kolejności co serwer. Z `.env` bierze ostatnią linię `DAAS_API_KEY` i czyta ją tak jak serwer: z `export` albo bez, ze spacjami wokół `=`, w cudzysłowach, z komentarzem po wartości. Wyjątkiem jest odwołanie `${VAR}` w wartości: serwer je rozwija, a blok nie, więc przy takim kluczu wyeksportuj `DAAS_API_KEY` w tym terminalu. Zatrzymuje się na pierwszym błędzie i pobiera raport tego runu, który przed chwilą wykonał. `401` oznacza, że serwer wystartował z innym kluczem niż ten, który widzi ten terminal: wyeksportuj ten sam `DAAS_API_KEY` w obu terminalach albo w żadnym.
 
 Linux i macOS (blok działa w `bash`, także gdy Twoja powłoka to zsh):
 
 ```bash
 bash -eu <<'SH'
 url=http://127.0.0.1:8000
-key=${DAAS_API_KEY:-$(sed -n 's/^DAAS_API_KEY=//p' .env | tail -n 1)}
+key=${DAAS_API_KEY:-}
+# brak wyeksportowanego klucza: ostatnia linia DAAS_API_KEY z .env, czytana tak jak przez serwer
+[ -n "$key" ] || key=$(python3 -c '
+import re, sys
+line = re.compile(r"""\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|\x27((?:\\.|[^\x27\\])*)\x27\s*(?:#.*)?|((?:(?<==)#|[^\s"\x27#]).*?|)(?:\s+#.*)?\s*)""")
+key = ""
+for m in filter(None, map(line.fullmatch, sys.stdin.read().splitlines())):
+    key = m[3] if m[3] is not None else re.sub(r"\\([\\\x27\"])", r"\1", m[1] or m[2] or "")
+print(key)' < .env)
 api() { printf 'X-API-Key: %s\n' "$key" | curl -fsS -H @- "$@"; }  # nagłówek przez stdin: klucza nie widać na liście procesów
 
 # 1. Upload CSV lub XLSX (zwraca wykryte mapowanie i gotowy run_payload)
@@ -253,7 +261,15 @@ Windows PowerShell 5.1 i PowerShell 7 (`curl.exe` jest częścią Windows 10 i 1
     $ErrorActionPreference = 'Stop'
     $url = 'http://127.0.0.1:8000'
     $key = $env:DAAS_API_KEY
-    if (-not $key) { $key = (Select-String -Path .env -Pattern '^DAAS_API_KEY=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value }
+    if (-not $key) {
+        # brak klucza w środowisku: ostatnia linia DAAS_API_KEY z .env, czytana tak jak przez serwer
+        $line = '^\s*(?:export\s+)?(?i:DAAS_API_KEY)\s*=\s*(?:"((?:\\.|[^"\\])*)"\s*(?:#.*)?|''((?:\\.|[^''\\])*)''\s*(?:#.*)?|((?:(?<==)#|[^\s"''#]).*?|)(?:\s+#.*)?\s*)$'
+        foreach ($text in Get-Content .env) {
+            $m = [regex]::Match($text, $line)
+            if (-not $m.Success) { continue }
+            $key = if ($m.Groups[3].Success) { $m.Groups[3].Value } else { ($m.Groups[1].Value + $m.Groups[2].Value) -replace '\\([\\''"])', '$1' }
+        }
+    }
     $headers = @{ 'X-API-Key' = $key }
 
     # 1. Upload. Nagłówek idzie do curl przez stdin, więc klucza nie widać na liście procesów
