@@ -34,7 +34,7 @@ Obrazy `api` i `web` budują się z kodu w repozytorium. Tag obrazu to `DAAS_VER
 ```bash
 # 1. kod w wersji, którą wdrażasz (tag albo commit)
 git clone https://github.com/emsior/daas-engine.git /opt/daas-engine
-cd /opt/daas-engine && git checkout v2.0.0          # po wydaniu; do prób zostaw gałąź
+cd /opt/daas-engine && git checkout v2.0.0
 cd deploy
 
 # 2. konfiguracja i sekrety (.env z prawami 0600, poza gitem)
